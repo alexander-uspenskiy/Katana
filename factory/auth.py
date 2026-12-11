@@ -89,7 +89,10 @@ def agent_env() -> dict:
         env.update(ANTHROPIC_BASE_URL=a["url"], ANTHROPIC_AUTH_TOKEN="atom-local", ANTHROPIC_MODEL=a["model"],
                    ANTHROPIC_DEFAULT_OPUS_MODEL=a["model"], ANTHROPIC_DEFAULT_SONNET_MODEL=a["model"],
                    ANTHROPIC_DEFAULT_HAIKU_MODEL=a["model"], ANTHROPIC_SMALL_FAST_MODEL=a["model"],
-                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
+                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
+                   # The CLI assumes a 200k window for an unknown model; tell it the server's real one so
+                   # auto-compact keeps each call inside a llama-server slot.
+                   CLAUDE_CODE_MAX_CONTEXT_TOKENS=str(atom_context(a["url"])))
     elif method() == "api_key":
         key = get_key("anthropic")
         if key:
@@ -181,6 +184,17 @@ def set_atom_config(url: str, model: str) -> str | None:
         return "The model name can only use letters, digits and . _ : - /"
     _write(dict(_read(), atom={"url": url, "model": model}))
     return None
+
+
+def atom_context(url: str) -> int:
+    """Tokens one llama-server slot can hold (the smallest slot's n_ctx from /slots), 32768 if it can't be read."""
+    import urllib.request
+    try:
+        with urllib.request.urlopen(url + "/slots", timeout=3) as r:
+            sizes = [int(s["n_ctx"]) for s in json.load(r) if s.get("n_ctx")]
+        return min(sizes) if sizes else 32768
+    except Exception:
+        return 32768
 
 
 def atom_probe(url: str) -> str | None:

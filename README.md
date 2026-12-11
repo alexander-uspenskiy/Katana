@@ -209,6 +209,7 @@ model name to the one local model (default `qwen3.8-27b`). Set the address and m
 Start Atom first (`ops/start.sh`); before each scan Katana checks `/v1/models` and stops with a clear message if it is
 down. No per-token cost, and nothing leaves your machine, but tool use, the `--json-schema` router and long agent runs
 are only as good as the local model. Switching back is one click and applies from the next stage.
+Katana also tells the CLI the server's real window (`CLAUDE_CODE_MAX_CONTEXT_TOKENS`, read from Atom's `/slots`, 32768 by default): the CLI otherwise assumes 200k for an unknown model and would send prompts a slot cannot hold. Claude Code's own prompt is large, so a stage takes a couple of minutes on a local model; give Atom's server bigger slots (see Atom's `docs/LLM_SERVICE.md`) for long stages.
 
 **Recovery:**
 - If a usage limit is hit, the run pauses and resumes on the next scan.
