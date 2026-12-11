@@ -209,6 +209,16 @@ model name to the one local model (default `qwen3.8-27b`). Set the address and m
 Start Atom first (`ops/start.sh`); before each scan Katana checks `/v1/models` and stops with a clear message if it is
 down. No per-token cost, and nothing leaves your machine, but tool use, the `--json-schema` router and long agent runs
 are only as good as the local model. Switching back is one click and applies from the next stage.
+**Providers, tiers and effort:** the plan keeps Claude's names (`opus`, `sonnet`, `haiku`, effort `low`..`max`), and
+[factory/providers.py](factory/providers.py) says what they mean for the sign-in method in use. Under Atom every tier runs
+the model chosen in Settings → Authentication (optionally a different running model per tier), the plan and roster show
+the real model ("Opus → qwen4-35b-a3b-unc…"), and the Authentication card lists the models Atom can serve, found
+through Atom's API (`/api/models`, `/api/llm/context`) or, if that is down, the model server's `/v1/models`, with each
+model's context window. **Effort** only has an effect through **Atom's adapter** (`{Atom API}/anthropic`, on by default),
+which turns the CLI's `thinking` and `output_config.effort` into the model's `reasoning_effort`; llama-server's own
+Messages endpoint ignores them. With the adapter off, Katana does not send `--effort` and the effort controls say so.
+`GET /api/provider` returns the current provider description with fresh model discovery.
+
 Katana also tells the CLI the server's real window (`CLAUDE_CODE_MAX_CONTEXT_TOKENS`, read from Atom's `/slots`, 32768 by default): the CLI otherwise assumes 200k for an unknown model and would send prompts a slot cannot hold. Claude Code's own prompt is large, so a stage takes a couple of minutes on a local model; give Atom's server bigger slots (see Atom's `docs/LLM_SERVICE.md`) for long stages.
 
 **Recovery:**

@@ -977,6 +977,12 @@ function modelName(id) {
   if (m) return m[1][0].toUpperCase() + m[1].slice(1) + " " + m[2] + (m[3] && m[3].length < 3 ? "." + m[3] : "");
   return id[0].toUpperCase() + id.slice(1);
 }
+// What the agents really run on (providers.py): under Atom every Claude tier resolves to a local model, and effort
+// only has an effect when Atom's adapter is on. The plan keeps its Claude names; these helpers add the truth.
+const provider = () => (ui.data && ui.data.auth && ui.data.auth.provider) || (ui.auth && ui.auth.provider) || null;
+const tierModel = (alias) => { const p = provider(); const t = p && p.id === "atom" ? p.tiers.find((x) => x.tier === alias) : null; return t ? t.model : null; };
+const modelLabel = (alias) => (tierModel(alias) ? `${modelName(alias)} → ${tierModel(alias)}` : modelName(alias));
+const effortOk = () => { const p = provider(); return !p || p.effort.supported; };
 const usd = (n) => "$" + (n || 0).toFixed(n >= 100 ? 0 : 2);
 const mono = (agent) => (!agent ? "◆" : MONO[agent] || String(agent).slice(0, 2).replace(/^./, (c) => c.toUpperCase()));
 function agentInfo(name) {
@@ -1007,7 +1013,8 @@ function statusBadge(status) {
   const s = STATUS[status] || { label: status, icon: "info" };
   return `<span class="badge">${icon(s.icon)}${esc(s.label)}</span>`;
 }
-function effortMeter(effort) {
+function effortMeter(effort, now) {
+  if (now && !effortOk()) return `<span class="chip" title="${esc((provider().effort || {}).note || "")}">no effort control</span>`;
   const i = EFFORTS.indexOf(effort);
   return `<span class="chip" title="Effort: ${esc(effort)}"><span class="effort" aria-hidden="true">${EFFORTS.map((_, k) => `<i class="${k <= i ? "on" : ""}"></i>`).join("")}</span>${esc(effort || "default")}</span>`;
 }
@@ -1118,7 +1125,7 @@ function renderTop(d) {
   $("modePill").innerHTML = `<span class="k">Mode</span>${esc(m[0])}`;
   $("modePill").title = m[1] || "";
   const a = d.auth || {}, sub = (a.claude || {}).subscription;
-  const authLabel = a.method === "api_key" ? (a.ready ? "Anthropic API key" : "API key needed") : sub ? cap1(sub) + " subscription" : "Not signed in";
+  const authLabel = a.method === "atom" ? (a.ready ? "Atom · " + ((a.atom || {}).model || "local") : "Atom not reachable") : a.method === "api_key" ? (a.ready ? "Anthropic API key" : "API key needed") : sub ? cap1(sub) + " subscription" : "Not signed in";
   $("authPill").innerHTML = `${a.ready === false ? `<span class="dot serious"></span>` : ""}<span class="k">Auth</span>${esc(authLabel)}`;
   $("authPill").title = (a.message || "") + (a.cli ? "\nCLI: " + a.cli : "") + "\nChange it in Settings → Authentication.";
   $("navPlanCount").textContent = flat(d.settings.pipeline).length;
@@ -1336,7 +1343,7 @@ function renderLive(d) {
     const maxTool = toolEntries.length ? toolEntries[0][1] : 1;
     const along = c.alongside || [];
     return `<article class="agent">${head(mono(c.agent), esc(info.title))}
-      <div class="chips"><span class="chip accent">${icon("run", 12)}${esc(modelName(L.model || c.model))}</span>${effortMeter(c.effort)}<span class="chip">${esc(L.model || c.model)}</span><span class="chip">${r.mode === "auto" ? "Full auto" : "Deterministic"}</span>${along.length ? `<span class="chip" ${tipAttr("Running at the same time: " + along.join(", "))}>in parallel with ${esc(along.join(", "))}</span>` : ""}${c.worktree ? `<span class="chip">own worktree</span>` : ""}${r.git && r.git.branch ? `<span class="chip mono" ${tipAttr(`Branch in ${r.git.repo}${r.git.handed_back ? "\nHanded back: " + r.git.commits + " commits" + (r.git.published ? "\n" + (r.git.published.error ? "Not published: " + r.git.published.error : { local: "Kept local", pushed: "Pushed to origin", pr: "Pull request: " + r.git.published.url, merged: "Merged into " + r.git.published.base }[r.git.published.result]) : "") : r.git.error ? "\nNot handed back: " + r.git.error : "\nHanded back when the run ends"}`)}>${esc(r.git.branch)}</span>` : ""}${r.tasks.total ? `<span class="chip">${r.tasks.done}/${r.tasks.total} tasks</span>` : ""}</div>
+      <div class="chips"><span class="chip accent">${icon("run", 12)}${esc(L.model ? modelName(L.model) : modelLabel(c.model))}</span>${effortMeter(c.effort, true)}<span class="chip">${esc(L.model || c.model)}</span><span class="chip">${r.mode === "auto" ? "Full auto" : "Deterministic"}</span>${along.length ? `<span class="chip" ${tipAttr("Running at the same time: " + along.join(", "))}>in parallel with ${esc(along.join(", "))}</span>` : ""}${c.worktree ? `<span class="chip">own worktree</span>` : ""}${r.git && r.git.branch ? `<span class="chip mono" ${tipAttr(`Branch in ${r.git.repo}${r.git.handed_back ? "\nHanded back: " + r.git.commits + " commits" + (r.git.published ? "\n" + (r.git.published.error ? "Not published: " + r.git.published.error : { local: "Kept local", pushed: "Pushed to origin", pr: "Pull request: " + r.git.published.url, merged: "Merged into " + r.git.published.base }[r.git.published.result]) : "") : r.git.error ? "\nNot handed back: " + r.git.error : "\nHanded back when the run ends"}`)}>${esc(r.git.branch)}</span>` : ""}${r.tasks.total ? `<span class="chip">${r.tasks.done}/${r.tasks.total} tasks</span>` : ""}</div>
       <div class="agent-body"><div class="agent-col">
         <dl class="mini-stats">
           <div><dt>Turns</dt><dd>${L.messages}</dd></div>
@@ -1370,7 +1377,7 @@ function renderRoster(d) {
     return `<div class="role ${busy[a.name] ? "busy" : ""} ${a.enabled === false ? "off" : ""}">
       <div class="mono-badge" aria-hidden="true">${mono(a.name)}</div>
       <div style="min-width:0">
-        <div class="top-line"><b>${esc(a.title)}</b>${a.enabled === false ? `<span class="chip">disabled</span>` : ""}${a.prompt_override ? `<span class="chip accent">custom prompt</span>` : ""}${busy[a.name] ? `<span class="chip"><span class="dot live"></span>working${busy[a.name] > 1 ? ` ×${busy[a.name]}` : ""}</span>` : ""}<span class="chip">${esc(modelName(a.model))}</span>${effortMeter(a.effort)}${a.name === "orchestrator" ? "" : `<button class="btn" style="height:22px;padding:0 8px;font-size:11.5px;margin-left:auto" data-roster-edit="${esc(a.name)}" aria-label="Edit ${esc(a.title)}">Edit</button>`}</div>
+        <div class="top-line"><b>${esc(a.title)}</b>${a.enabled === false ? `<span class="chip">disabled</span>` : ""}${a.prompt_override ? `<span class="chip accent">custom prompt</span>` : ""}${busy[a.name] ? `<span class="chip"><span class="dot live"></span>working${busy[a.name] > 1 ? ` ×${busy[a.name]}` : ""}</span>` : ""}<span class="chip" ${tierModel(a.model) ? tipAttr(`${modelName(a.model)} is Katana's name for this tier; Atom runs it as ${tierModel(a.model)}`) : ""}>${esc(modelLabel(a.model))}</span>${effortMeter(a.effort, true)}${a.name === "orchestrator" ? "" : `<button class="btn" style="height:22px;padding:0 8px;font-size:11.5px;margin-left:auto" data-roster-edit="${esc(a.name)}" aria-label="Edit ${esc(a.title)}">Edit</button>`}</div>
         <div class="meta"><span>${esc(note)}</span><span>${s.stations} call${s.stations === 1 ? "" : "s"}</span><span>avg ${dur(s.stations ? s.seconds / s.stations : 0)}</span><span>${compact(tok)} tokens</span>${verdicts ? `<span>${esc(verdicts)}</span>` : ""}</div>
         <details><summary>${esc(a.role || "")} · ${a.tools.length} tools</summary><div class="tools">${a.tools.map((t) => `<span class="chip mono">${esc(t)}</span>`).join("") || '<span class="muted">no tools</span>'}</div></details>
       </div>
@@ -1680,7 +1687,7 @@ function renderPlan(d) {
   $("planHead").innerHTML = `
     ${asking.map((r) => `<div class="pg-appr"><div>${icon("warn", 16)} <b>${esc(r.source.replace(/\.md$/, ""))}</b> stopped at the manual gateway <b>${esc(r.approval.title)}</b> and waits for you: ${esc((r.approval.reasons || []).join("; ") || "it didn’t pass")}.</div><div class="acts"><button class="btn primary" data-approve="${esc(r.id)}">Review and decide…</button></div></div>`).join("")}
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px"><span class="badge">${icon(mode === "auto" ? "run" : "loop", 13)}${esc(mName)}</span><span class="ink2" style="font-size:13px">${esc(mDesc)}</span><span class="chip">up to ${d.settings.max_parallel || 1} stages at once</span></div>
-    ${mode === "auto" ? `<div class="hub" style="margin-bottom:14px"><div class="mono-badge" aria-hidden="true">Or</div><div><b>Orchestrator agent</b> <span class="chip">${esc(modelName(router && router.model))}</span> ${effortMeter(router && router.effort)}
+    ${mode === "auto" ? `<div class="hub" style="margin-bottom:14px"><div class="mono-badge" aria-hidden="true">Or</div><div><b>Orchestrator agent</b> <span class="chip">${esc(modelLabel(router && router.model))}</span> ${effortMeter(router && router.effort, true)}
       <div class="ink2" style="font-size:13px;margin-top:4px">Before every step it reads the history and the documents, then picks the next stage or stages from the catalogue below (several at once, if at most one changes code), or <b>done</b>. Katana refuses <b>done</b> until every required gate has passed after the latest build, and stops a run after ${d.settings.max_stations} stages.</div></div></div>` : ""}
     ${pgView(d, chosen, st, mode, phases)}
     ${chosen ? `<div class="statusline" style="margin-top:8px">${statusBadge(shown(chosen))}<span>${chosen.history.length} steps run</span><span>${loops(chosen)} rework loops</span><span>${compact(sum(runTokens(chosen)))} tokens</span>${chosen.reason ? `<span>${esc(chosen.reason)}</span>` : ""}</div>` : ""}`;
@@ -1711,7 +1718,7 @@ function renderPlan(d) {
       <div class="rail"><span class="num">${x.state === "done" ? "✓" : esc(pos[s.id])}</span><span class="line"></span></div>
       <div class="body"><div class="sc">
         <div class="sc-h"><span class="mono-badge" aria-hidden="true">${mono(s.agent)}</span><div style="min-width:0"><b>${esc(s.title)}</b><div class="muted" style="font-size:12px">${esc(a.title)} · <span class="mono">${esc(s.id)}</span></div></div>
-          <div class="right"><span class="chip">${esc(modelName(a.model))}</span>${effortMeter(a.effort)}<span class="chip">${a.writes_code ? "changes code" : "report only"}</span>${chosen ? `<span class="chip">${esc(STATE_LABEL[x.state])}</span>` : ""}</div></div>
+          <div class="right"><span class="chip" ${tierModel(a.model) ? tipAttr(`${modelName(a.model)} is Katana's name for this tier; Atom runs it as ${tierModel(a.model)}`) : ""}>${esc(modelLabel(a.model))}</span>${effortMeter(a.effort, true)}<span class="chip">${a.writes_code ? "changes code" : "report only"}</span>${chosen ? `<span class="chip">${esc(STATE_LABEL[x.state])}</span>` : ""}</div></div>
         <div class="task">${esc(s.task)}</div>
         ${(s.inputs || []).length || (s.outputs || []).length ? `<div class="io">${(s.inputs || []).length ? `<span>Reads ${s.inputs.map((id) => `<button class="ach" data-pg-art="${esc(id)}">${esc(id)}</button>`).join(" ")}</span>` : ""}${(s.outputs || []).length ? `<span>Produces ${s.outputs.map((id) => `<button class="ach" data-pg-art="${esc(id)}">${esc(id)}</button>`).join(" ")}</span>` : ""}</div>` : ""}
         <div class="io"><span>Writes <button class="btn ghost mono" style="height:auto;padding:0;font-size:12px" ${chosen ? `data-report="${esc(chosen.id)}" data-name="${esc(s.output)}"` : "disabled"}>${esc(s.output)}</button></span>${a.role ? `<span>${esc(a.role)}</span>` : ""}</div>
@@ -1929,6 +1936,12 @@ function onSettingsInput(e) {
   if (!s || !t.closest("#view-settings")) return;
   if (t.dataset.authKey !== undefined) return;  // keys are saved by their own button, never in the draft
   if (t.dataset.authMethod !== undefined) { if (e.type === "change") setAuthMethod(t.value); return; }
+  if (t.dataset.atomPick !== undefined) {   // choosing a model fills in the address of the server that runs it
+    const url = (t.selectedOptions[0] || {}).dataset ? t.selectedOptions[0].dataset.url : "";
+    const input = document.querySelector("[data-atom-url]"); if (url && input) input.value = url;
+    return;
+  }
+  if (t.dataset.atomUrl !== undefined || t.dataset.atomApi !== undefined || t.dataset.atomAdapter !== undefined || t.dataset.atomTier !== undefined) return;
   if (t.dataset.trig) {
     const f = t.dataset.trig;
     s.trigger = Object.assign({}, s.trigger, { [f]: f === "interval_min" ? (t.value === "" ? "" : Number(t.value)) : t.value });
@@ -2250,8 +2263,8 @@ function agentEditor(c, s, n) {
       <div class="t"><b>${esc(a.title)}</b>${a.custom ? ` <span class="chip accent">custom agent</span>` : ""}${on ? "" : ` <span class="chip">disabled</span>`}<div class="muted">${esc(a.role || "")}</div></div>
       <label class="switch"><input type="checkbox" data-agent="${n}" data-f="enabled" ${on ? "checked" : ""} aria-label="${esc(a.title)} enabled"><span>${on ? "Enabled" : "Disabled"}</span></label></div>
     <div class="ae-main">
-      <label class="field"><span>Model</span><select data-agent="${n}" data-f="model" aria-label="${esc(a.title)} model">${c.options.models.map((m) => `<option value="${m}" ${m === v.model ? "selected" : ""}>${cap1(m)}</option>`).join("")}</select></label>
-      <div class="field"><span>Effort</span><div class="effort-pick" role="group" aria-label="${esc(a.title)} effort">${c.options.efforts.map((e) => `<button type="button" data-agent="${n}" data-f="effort" data-v="${e}" aria-pressed="${v.effort === e}">${e}</button>`).join("")}</div></div>
+      <label class="field"><span>Model</span><select data-agent="${n}" data-f="model" aria-label="${esc(a.title)} model">${c.options.models.map((m) => `<option value="${m}" ${m === v.model ? "selected" : ""}>${modelLabel(m) === modelName(m) ? cap1(m) : modelLabel(m)}</option>`).join("")}</select></label>
+      <div class="field"><span>Effort</span>${effortOk() ? `<div class="effort-pick" role="group" aria-label="${esc(a.title)} effort">${c.options.efforts.map((e) => `<button type="button" data-agent="${n}" data-f="effort" data-v="${e}" aria-pressed="${v.effort === e}">${e}</button>`).join("")}</div>${provider() && provider().effort.via === "adapter" ? `<small class="muted">Sent to Atom's adapter, which turns it into the local model's reasoning effort.</small>` : ""}` : `<div class="muted" style="font-size:12.5px;line-height:1.4">${esc((provider().effort || {}).note || "")} Saved as ${esc(v.effort)} for when you switch back.</div>`}</div>
       <div class="field"><span>Used in</span><div class="used">${esc(used)}</div></div>
     </div>
     <div class="ae-foot">
@@ -2305,6 +2318,24 @@ const AUTH_TEXT = {
   api_key: ["Anthropic API key", "Billed per token to your API account, with no subscription usage window. Uses the Anthropic key saved below."],
   atom: ["Atom (local model)", "Runs the agents on the local model served by your Atom project, through its Anthropic-compatible API. No per-token cost, and nothing leaves your machine. Quality and tool use depend on the local model."],
 };
+function atomBox(a) {
+  const p = a.provider || {}, models = p.models || [], d = p.discovery || {}, cur = a.atom;
+  const opts = models.some((m) => m.id === cur.model) ? models : [{ id: cur.model, label: cur.model, running: false, url: cur.url }, ...models];
+  const optHtml = (sel, blank) => (blank ? `<option value="">same as the main model</option>` : "") + opts.map((m) =>
+    `<option value="${esc(m.id)}" data-url="${esc(m.url || "")}" ${m.id === sel ? "selected" : ""}>${esc(m.label)}${m.running ? "" : " (not running)"}${m.ctx_per_slot ? ` · ${compact(m.ctx_per_slot)} ctx` : ""}</option>`).join("");
+  const info = d.reachable ? `Found ${models.length} model${models.length === 1 ? "" : "s"} through ${d.source === "atom" ? "Atom's API" : "the model server"}.` : `${icon("warn", 12)} ${esc(d.error || "Atom was not found.")}`;
+  const tierRow = (t) => `<label class="field"><span>${esc(modelName(t))} (${esc((p.tiers.find((x) => x.tier === t) || {}).role || "")})</span><select data-atom-tier="${t}">${optHtml(cur.tiers[t] || "", true)}</select></label>`;
+  return `<div class="field" style="margin-top:12px"><span>Atom model</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><select data-atom-pick aria-label="Atom model" style="flex:2;min-width:240px">${optHtml(cur.model)}</select><button class="btn" data-atom-save>Save</button><button class="btn" data-act="auth-refresh">Rediscover</button></div>
+      <small>${info} Start Atom first (<span class="mono">ops/start.sh</span> in the Atom project) to see its models.</small></div>
+    <div class="field"><span>Addresses</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><input type="text" data-atom-url value="${esc(cur.url)}" aria-label="Model server address" placeholder="http://127.0.0.1:8083" style="flex:1;min-width:200px"><input type="text" data-atom-api value="${esc(cur.api)}" aria-label="Atom backend address" placeholder="http://127.0.0.1:8787" style="flex:1;min-width:200px"></div>
+      <small>Model server (llama-server) and Atom backend. The backend is only needed for the adapter and model discovery.</small></div>
+    <label class="switch" style="margin:6px 0"><input type="checkbox" data-atom-adapter ${cur.adapter ? "checked" : ""} aria-label="Use Atom's adapter"><span>Use Atom's adapter (effort works)</span></label>
+    <small class="muted" style="display:block;margin-bottom:8px">${esc((p.effort || {}).note || "")}${p.context ? ` Context window per call: ${compact(p.context)} tokens${p.ctx_train ? ` (the model is trained for ${compact(p.ctx_train)})` : ""}.` : ""}</small>
+    <details><summary>Tier models (optional)</summary><div style="display:grid;gap:8px;margin-top:8px">${["opus", "sonnet", "haiku"].map(tierRow).join("")}
+      <small class="muted">Katana's plan uses Claude's names. By default every tier runs the main model. Choose another running model for a tier only if one endpoint serves several.</small></div></details>`;
+}
 function authBox(a) {
   if (!a) return `<div class="empty">Checking sign-in…</div>`;
   const cl = a.claude || {}, anth = a.providers.find((p) => p.id === "anthropic") || {};
@@ -2323,9 +2354,7 @@ function authBox(a) {
       <div style="grid-column:1 / -1"><dt>Claude CLI</dt><dd class="mono" style="word-break:break-all">${esc(a.cli || "not found")}</dd></div></dl>
     <div class="field"><span>Agents sign in with</span><div class="modes" role="radiogroup" aria-label="How agents sign in">${a.methods.map((m) => `<label class="mode-card"><input type="radio" name="auth-method" value="${m}" data-auth-method ${a.method === m ? "checked" : ""}><div><b>${AUTH_TEXT[m][0]}</b><p>${AUTH_TEXT[m][1]}</p></div></label>`).join("")}</div>
       ${a.method === "api_key" && !anth.saved ? `<small>${icon("warn", 12)} Save an Anthropic API key below, or scans stop with “API key needed”.</small>` : ""}</div>
-    ${a.method === "atom" ? `<div class="field" style="margin-top:12px"><span>Atom server</span>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><input type="text" data-atom-url value="${esc(a.atom.url)}" aria-label="Atom address" placeholder="http://127.0.0.1:8080" style="flex:2;min-width:220px"><input type="text" data-atom-model value="${esc(a.atom.model)}" aria-label="Atom model name" placeholder="qwen3.8-27b" style="flex:1;min-width:160px"><button class="btn" data-atom-save>Save</button></div>
-      <small>Start Atom's model server first (<span class="mono">ops/start.sh</span> in the Atom project). Agents see this one model under every Claude model name.</small></div>` : ""}
+    ${a.method === "atom" ? atomBox(a) : ""}
     <div class="field" style="margin-top:16px"><span>API keys</span></div>
     ${a.providers.map(keyRow).join("")}
     <p class="sec-desc">Keys are saved in your ${esc(a.key_store || "system keychain")} under the service <span class="mono">${esc(a.keychain_service)}</span>, never in a settings file or <span class="mono">.env</span>, and the dashboard never sends them back to this page. Agents get only the Anthropic key, and only when they sign in with an API key. The OpenAI and Gemini keys are stored for later use; agents don’t receive them.</p>`;
@@ -2347,8 +2376,10 @@ async function authAct(body, done) {
   paintAuth(); fetchState();
 }
 async function saveAtom() {
-  const v = (k) => (document.querySelector(`[data-atom-${k}]`) || {}).value || "";
-  await authAct({ action: "atom-config", url: v("url"), model: v("model") }, "Atom server saved.");
+  const q = (k) => document.querySelector(`[data-atom-${k}]`), v = (k) => (q(k) || {}).value || "";
+  const tiers = {};
+  document.querySelectorAll("[data-atom-tier]").forEach((el) => { tiers[el.dataset.atomTier] = el.value; });
+  await authAct({ action: "atom-config", url: v("url"), model: v("pick"), api: v("api"), adapter: !!(q("adapter") || {}).checked, tiers }, "Atom settings saved.");
 }
 async function saveKey(id) {
   const input = document.querySelector(`[data-auth-key="${id}"]`), key = input ? input.value.trim() : "";

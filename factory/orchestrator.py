@@ -518,7 +518,7 @@ def decide(claude: str, run: dict):
                              "reason": {"type": "string"}}}
     visit = len(run["decisions"]) + 1
     cmd = [claude, "-p", "--append-system-prompt", router["prompt"], "--model", router["model"],
-           "--effort", router["effort"], "--tools", "", "--permission-prompts", "none",
+           *auth.effort_args(router["effort"]), "--tools", "", "--permission-prompts", "none",
            "--setting-sources", SETTING_SOURCES, "--output-format", "json",
            "--json-schema", json.dumps(schema), "--name", f"katana-{run['id']}-orchestrator-{visit}"]
 
@@ -636,7 +636,7 @@ def run_station(claude: str, run: dict, stage: dict, alongside: list, snapshot: 
                     "the codebase to extend: follow its structure and conventions, leave unrelated files alone, and keep its git history.")
     cmd = [claude, "-p",
            "--append-system-prompt", COMMON_RULES + "\n" + agent["prompt"],
-           "--model", agent["model"], "--effort", agent["effort"],
+           "--model", agent["model"], *auth.effort_args(agent["effort"]),
            "--allowedTools", ", ".join(agent["tools"]) or "Read",
            "--permission-mode", "acceptEdits", "--permission-prompts", "none",
            "--setting-sources", SETTING_SOURCES,

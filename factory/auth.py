@@ -19,12 +19,15 @@ from pathlib import Path
 
 import plat
 import projects
+import providers
 
 REPO = Path(__file__).resolve().parent.parent
 AUTH_PATH = projects.USER_DIR / "auth.json"
 KEYCHAIN_SERVICE = "katana"
 METHODS = ("subscription", "api_key", "atom")
-ATOM_DEFAULT = {"url": "http://127.0.0.1:8080", "model": "qwen3.8-27b"}  # Atom's llama-server (Anthropic-compatible /v1/messages)
+# Atom: `url` is its llama-server, `api` the Atom backend (model list, context cards, and the Anthropic adapter at
+# {api}/anthropic that makes effort work), `tiers` optional per-tier model overrides.
+ATOM_DEFAULT = {"url": "http://127.0.0.1:8083", "model": "qwen4-35b-a3b-uncensored", "api": "http://127.0.0.1:8787"}
 
 # Providers whose keys Katana stores. Only the Anthropic key is used today, and only in API key mode.
 PROVIDERS = {
@@ -86,9 +89,10 @@ def agent_env() -> dict:
     env = subscription_env()
     if method() == "atom":
         a = atom_config()
-        env.update(ANTHROPIC_BASE_URL=a["url"], ANTHROPIC_AUTH_TOKEN="atom-local", ANTHROPIC_MODEL=a["model"],
-                   ANTHROPIC_DEFAULT_OPUS_MODEL=a["model"], ANTHROPIC_DEFAULT_SONNET_MODEL=a["model"],
-                   ANTHROPIC_DEFAULT_HAIKU_MODEL=a["model"], ANTHROPIC_SMALL_FAST_MODEL=a["model"],
+        tier = lambda name: a["tiers"].get(name) or a["model"]
+        env.update(ANTHROPIC_BASE_URL=atom_endpoint(a), ANTHROPIC_AUTH_TOKEN="atom-local", ANTHROPIC_MODEL=a["model"],
+                   ANTHROPIC_DEFAULT_OPUS_MODEL=tier("opus"), ANTHROPIC_DEFAULT_SONNET_MODEL=tier("sonnet"),
+                   ANTHROPIC_DEFAULT_HAIKU_MODEL=tier("haiku"), ANTHROPIC_SMALL_FAST_MODEL=tier("haiku"),
                    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
                    # The CLI assumes a 200k window for an unknown model; tell it the server's real one so
                    # auto-compact keeps each call inside a llama-server slot.
@@ -114,9 +118,9 @@ def check(claude: str) -> dict:
     """Before a scan: makes sure the agents can sign in. Returns what the heartbeat records."""
     if method() == "atom":
         a = atom_config()
-        error = atom_probe(a["url"])
+        error = atom_probe(a)
         if error:
-            raise SystemExit(f"Agents are set to use Atom at {a['url']}, but it isn't reachable ({error}). "
+            raise SystemExit(f"Agents are set to use Atom, but it isn't reachable ({error}). "
                              "Start it with `ops/start.sh` in the Atom project, or switch the sign-in method.")
         return {"mode": "atom", "method": "atom", "subscription": None, "key": None, "atom": a}
     if method() == "api_key":
@@ -167,22 +171,49 @@ def set_method(value: str) -> None:
 
 
 def atom_config() -> dict:
-    """Where Atom's model server is: {"url", "model"}. The URL has no /v1: the CLI adds /v1/messages itself."""
+    """Where Atom is: {"url", "model", "api", "adapter", "tiers"}. URLs have no /v1: the CLI adds /v1/messages."""
     saved = _read().get("atom")
     saved = saved if isinstance(saved, dict) else {}
-    return {k: str(saved.get(k) or v) for k, v in ATOM_DEFAULT.items()}
+    cfg = {k: str(saved.get(k) or v) for k, v in ATOM_DEFAULT.items()}
+    cfg["adapter"] = saved.get("adapter", True) is not False
+    tiers = saved.get("tiers")
+    cfg["tiers"] = {k: str(v) for k, v in tiers.items() if k in providers.TIERS and v} if isinstance(tiers, dict) else {}
+    return cfg
 
 
-def set_atom_config(url: str, model: str) -> str | None:
-    """Saves Atom's address and model name. Returns an error message, or None."""
-    url, model = url.strip().rstrip("/"), model.strip()
+def atom_endpoint(a: dict) -> str:
+    """What ANTHROPIC_BASE_URL points at: Atom's adapter (effort works) or the model server directly."""
+    return f"{a['api']}/anthropic" if a["adapter"] else a["url"]
+
+
+def _clean_url(url: str) -> str | None:
+    url = url.strip().rstrip("/")
     if url.endswith("/v1"):
         url = url[:-3]
-    if not re.match(r"^https?://[^\s/]+(:\d+)?$", url):
-        return "Atom's address should look like http://127.0.0.1:8080."
-    if not re.match(r"^[A-Za-z0-9_.:\-/]{1,100}$", model):
+    return url if re.match(r"^https?://[^\s/]+(:\d+)?$", url) else None
+
+
+def set_atom_config(url: str, model: str, api: str | None = None, adapter: bool | None = None,
+                    tiers: dict | None = None) -> str | None:
+    """Saves Atom's addresses, model, adapter switch and tier overrides. Returns an error message, or None."""
+    cur = atom_config()
+    url, api = _clean_url(url), _clean_url(api if api is not None else cur["api"])
+    if not url or not api:
+        return "Atom's addresses should look like http://127.0.0.1:8083."
+    model = model.strip()
+    name = re.compile(r"^[A-Za-z0-9_.:\-/]{1,100}$")
+    if not name.match(model):
         return "The model name can only use letters, digits and . _ : - /"
-    _write(dict(_read(), atom={"url": url, "model": model}))
+    clean = {}
+    for k, v in (tiers if tiers is not None else cur["tiers"]).items():
+        if k not in providers.TIERS:
+            return f"Unknown tier '{k}'."
+        if v and not name.match(str(v)):
+            return "A tier's model name can only use letters, digits and . _ : - /"
+        if v and v != model:
+            clean[k] = str(v)
+    _write(dict(_read(), atom={"url": url, "model": model, "api": api,
+                               "adapter": cur["adapter"] if adapter is None else bool(adapter), "tiers": clean}))
     return None
 
 
@@ -197,14 +228,37 @@ def atom_context(url: str) -> int:
         return 32768
 
 
-def atom_probe(url: str) -> str | None:
-    """None when Atom's model server answers on /v1/models, else a short reason."""
+def atom_probe(a: dict) -> str | None:
+    """None when Atom is usable: its model server answers /v1/models and, with the adapter on, its backend answers
+    too. Otherwise a short reason."""
     import urllib.request
-    try:
-        with urllib.request.urlopen(url + "/v1/models", timeout=3) as r:
-            return None if r.status == 200 else f"HTTP {r.status}"
-    except Exception as e:  # unreachable, refused, timeout
-        return str(getattr(e, "reason", e))
+
+    def up(url: str) -> str | None:
+        try:
+            with urllib.request.urlopen(url, timeout=3) as r:
+                return None if r.status == 200 else f"HTTP {r.status}"
+        except Exception as e:  # unreachable, refused, timeout
+            return str(getattr(e, "reason", e))
+    err = up(a["url"] + "/v1/models")
+    if err:
+        return f"model server {a['url']}: {err}"
+    if a["adapter"]:
+        err = up(a["api"] + "/api/status")
+        if err:
+            return f"Atom backend {a['api']} (needed for the adapter): {err}"
+    return None
+
+
+def effort_args(effort: str) -> list:
+    """`--effort X` for the CLI, or nothing when the provider ignores effort (Atom without its adapter)."""
+    if method() == "atom" and not atom_config()["adapter"]:
+        return []
+    return ["--effort", effort]
+
+
+def provider(discovery: dict | None = None) -> dict:
+    """The provider description for the dashboard (see providers.describe)."""
+    return providers.describe(method(), atom_config(), discovery)
 
 
 # ---------------------------------------------------------------- secret store
@@ -248,20 +302,20 @@ def status(fresh: bool = False) -> dict:
         cli, cli_error = None, str(e)
     login = claude_login(cli) if cli else {}
     subscribed = bool(login.get("loggedIn") and login.get("subscriptionType"))
-    providers = []
+    key_providers = []
     for pid, p in PROVIDERS.items():
         key = get_key(pid)
-        providers.append(dict(p, id=pid, saved=bool(key), hint=hint(key), env_set=bool(os.environ.get(p["env"]))))
+        key_providers.append(dict(p, id=pid, saved=bool(key), hint=hint(key), env_set=bool(os.environ.get(p["env"]))))
     mode = method()
-    has_api_key = providers[0]["saved"]
+    has_api_key = key_providers[0]["saved"]
     atom = atom_config()
-    atom_error = atom_probe(atom["url"]) if mode == "atom" else None
+    atom_error = atom_probe(atom) if mode == "atom" else None
     if not cli:
         ready, message = False, cli_error
     elif mode == "atom":
         ready = atom_error is None
         message = f"Agents use Atom's local model {atom['model']} at {atom['url']}, with no per-token cost." if ready \
-            else f"Atom isn't reachable at {atom['url']} ({atom_error}). Start it with ops/start.sh in the Atom project."
+            else f"Atom isn't reachable ({atom_error}). Start it with ops/start.sh in the Atom project."
     elif mode == "api_key":
         ready = has_api_key
         message = "Agents use your Anthropic API key, billed per token." if ready \
@@ -271,11 +325,11 @@ def status(fresh: bool = False) -> dict:
         message = f"Agents use your Claude {login['subscriptionType'].capitalize()} subscription." if ready \
             else "Not signed in to a Claude subscription. Run claude auth login, or add an Anthropic API key " \
                  "and switch agents to it."
-    value = {"method": mode, "methods": list(METHODS), "atom": atom, "ready": ready, "message": message, "cli": cli,
+    value = {"method": mode, "methods": list(METHODS), "atom": atom, "provider": providers.describe(mode, atom), "ready": ready, "message": message, "cli": cli,
              "claude": {"logged_in": bool(login.get("loggedIn")), "subscription": login.get("subscriptionType"),
                         "auth_method": login.get("authMethod"), "email": login.get("email"),
                         "org": login.get("orgName")},
-             "providers": providers, "keychain_service": KEYCHAIN_SERVICE,
+             "providers": key_providers, "keychain_service": KEYCHAIN_SERVICE,
              "key_store": plat.secret_store_name(),
              "env_vars": [v for v in API_ENV_VARS if os.environ.get(v)]}
     _status_cache.update(at=time.time(), value=value)

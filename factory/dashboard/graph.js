@@ -26,11 +26,13 @@ function pgBadge(agent, size = 28, style = "") {  // the coloured icon tile that
   return `<span class="mono-badge rb" style="--rc:${colour};width:${size}px;height:${size}px;border-radius:${size > 24 ? 8 : 6}px;${style}" aria-hidden="true"><svg width="${i}" height="${i}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${paths}</svg></span>`;
 }
 const PG_MODELS = { fable: "Fable 5.1", opus: "Opus 5.5", sonnet: "Sonnet 5.5", haiku: "Haiku 5.5" };  // alias → the current model it points at
-const pgModel = (m) => (/^claude-/.test(m || "") ? modelName(m) : PG_MODELS[m] || modelName(m));
+const pgModelBase = (m) => (/^claude-/.test(m || "") ? modelName(m) : PG_MODELS[m] || modelName(m));
+// Under Atom the plan's Claude tier runs as a local model: show "Opus → qwen4-35b-a3b-unc…" (full name in the tooltip).
+const pgModel = (m) => { const real = tierModel(m); return real ? `${pgModelBase(m)} → ${real.length > 22 ? real.slice(0, 21) + "…" : real}` : pgModelBase(m); };
 const pgWrites = (a) => a.writes_code  // what a step produces: changes to the code, or only reports (documents)
   ? `<span class="chip wk code" title="Changes the project's code"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5"/></svg>changes code</span>`
   : `<span class="chip wk rep" title="Only creates or updates reports and documents; the code is not touched"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2h5.5L12.5 5v9H4z"/><path d="M6.5 8h4M6.5 10.8h4"/></svg>writes reports</span>`;
-const pgRunWith = (a) => `<span class="chip" title="Model">${esc(pgModel(a.model))}</span>${effortMeter(a.effort)}`;
+const pgRunWith = (a) => `<span class="chip" title="${esc(tierModel(a.model) ? `${pgModelBase(a.model)} tier, run by Atom as ${tierModel(a.model)}` : "Model")}">${esc(pgModel(a.model))}</span>${effortMeter(a.effort, true)}`;
 const pgSlug = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30);
 
 /* ---------- data the graph draws from ---------- */
@@ -218,7 +220,7 @@ function pgCanTarget(o, s) {  // while picking a loop target on the graph: is `s
 }
 function pgMenuItems(kind) {  // kind: step (agents), gateway, or both
   const agents = Object.values(pgAgents()).filter((a) => a.name !== ui.cfg.options.router), std = agents.filter((a) => !a.custom), mine = agents.filter((a) => a.custom);
-  const row = (a) => `<button data-pg-add="agent" data-agent="${esc(a.name)}">${pgBadge(a.name, 22)}${esc(a.title)}<small class="muted" style="margin-left:auto">${esc(pgModel(a.model))} · ${esc(a.effort)}</small></button>`;
+  const row = (a) => `<button data-pg-add="agent" data-agent="${esc(a.name)}">${pgBadge(a.name, 22)}${esc(a.title)}<small class="muted" style="margin-left:auto">${esc(pgModel(a.model))} · ${esc(effortOk() ? a.effort : "no effort control")}</small></button>`;
   const steps = `<div class="h">Standard agents</div>${std.map(row).join("")}${mine.length ? `<div class="h">Your agents</div>${mine.map(row).join("")}` : ""}
     <button data-pg-add="new-agent">＋ New agent…</button>`;
   const gateways = `<div class="h">Gateways</div>
@@ -565,7 +567,7 @@ function pgAgentsPane() {
     const used = stages.filter((s) => s.agent === a.name).map((s) => s.title);
     return `<div class="pg-item"><div class="h">${pgBadge(a.name, 24)}<b>${esc(a.title)}</b>${a.custom ? `<span class="chip accent">custom</span>` : ""}
       ${a.enabled === false ? `<span class="chip">disabled</span>` : ""}<button class="btn" data-pg="agent-edit" data-id="${esc(a.name)}">Edit</button>${a.custom ? `<button class="btn" data-pg="agent-delete" data-id="${esc(a.name)}" ${used.length ? `disabled title="Used by ${esc(used.join(", "))}"` : ""}>Delete</button>` : ""}</div>
-      <span class="muted">${esc(a.role || "")}</span><span class="muted">${esc(pgModel(a.model))} · ${esc(a.effort)} · ${a.writes_code ? "changes code" : "report only"}</span>
+      <span class="muted">${esc(a.role || "")}</span><span class="muted">${esc(pgModel(a.model))} · ${esc(effortOk() ? a.effort : "no effort control")} · ${a.writes_code ? "changes code" : "report only"}</span>
       <span class="muted">${used.length ? "Used in " + esc(used.join(", ")) : "Not in the plan"}</span></div>`;
   };
   return `<div class="acts"><h3 style="margin-right:auto;align-self:center">Agents</h3>${form ? "" : `<button class="btn" data-pg="agent-new">+ New agent</button>`}</div>
@@ -584,8 +586,8 @@ function pgAgentForm(f) {
     <div class="row2"><label class="field"><span>Title</span><input type="text" data-pgform="title" value="${esc(d.title)}" maxlength="40" placeholder="Product Owner" ${std ? "disabled" : ""}></label>
       <label class="field"><span>Name</span><input type="text" class="mono" data-pgform="name" value="${esc(d.name)}" ${f.edit ? "disabled" : ""} spellcheck="false"></label></div>
     <label class="field"><span>Role (one line)</span><input type="text" data-pgform="role" value="${esc(d.role)}" maxlength="200" placeholder="Prioritises the backlog and writes user stories" ${std ? "disabled" : ""}></label>
-    <div class="row2"><label class="field"><span>Model</span><select data-pgform="model">${o.models.map((m) => `<option value="${m}" ${m === d.model ? "selected" : ""}>${cap1(m)}</option>`).join("")}</select></label>
-      <label class="field"><span>Effort</span><select data-pgform="effort">${o.efforts.map((e) => `<option ${e === d.effort ? "selected" : ""}>${e}</option>`).join("")}</select></label></div>
+    <div class="row2"><label class="field"><span>Model</span><select data-pgform="model">${o.models.map((m) => `<option value="${m}" ${m === d.model ? "selected" : ""}>${tierModel(m) ? esc(modelLabel(m)) : cap1(m)}</option>`).join("")}</select></label>
+      <label class="field"><span>Effort</span><select data-pgform="effort" ${effortOk() ? "" : `disabled title="${esc((provider().effort || {}).note || "")}"`}>${o.efforts.map((e) => `<option ${e === d.effort ? "selected" : ""}>${e}</option>`).join("")}</select></label></div>
     <label class="check"><input type="checkbox" data-pgform="writes_code" ${d.writes_code ? "checked" : ""} ${std ? "disabled" : ""}> Changes code (at most one such step per phase)</label>
     ${std ? `<label class="check"><input type="checkbox" data-pgform="enabled" ${d.enabled ? "checked" : ""}> Enabled (a disabled agent can’t run, so it can’t be in the plan)</label>` : ""}
     <label class="field"><span>Tool allowlist</span><textarea data-pgform="tools" rows="${std ? 4 : 2}" class="mono" spellcheck="false">${esc(d.tools)}</textarea><small>Comma-separated. Shells, network and system commands are refused.</small></label>

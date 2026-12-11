@@ -559,7 +559,10 @@ def post_auth(body: dict) -> tuple:
             return 400, {"ok": False, "errors": ["Choose the subscription, an API key or Atom."]}
         auth.set_method(body["method"])
     elif action == "atom-config":
-        error = auth.set_atom_config(str(body.get("url") or ""), str(body.get("model") or ""))
+        tiers = body.get("tiers")
+        error = auth.set_atom_config(str(body.get("url") or ""), str(body.get("model") or ""),
+                                     api=body.get("api"), adapter=body.get("adapter"),
+                                     tiers=tiers if isinstance(tiers, dict) else None)
         if error:
             return 400, {"ok": False, "errors": [error], "auth": auth.status(fresh=True)}
     elif action != "refresh":
@@ -637,6 +640,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json(200, service_view(fresh=True))
         elif url.path == "/api/auth":
             self.json(200, auth.status())
+        elif url.path == "/api/provider":     # fresh model discovery for the Settings → Authentication Atom box
+            self.json(200, auth.provider())
         elif url.path == "/api/prompt":
             view = prompt_view(parse_qs(url.query).get("agent", [""])[0])
             if view is None:
