@@ -24,14 +24,14 @@
   },
   "custom_agents": {},
   "agents": {
-    "orchestrator": {"model": "sonnet", "effort": "low"},
+    "orchestrator": {"model": "sonnet", "effort": "high"},
     "ba": {"model": "opus", "effort": "high"},
     "architect": {"model": "opus", "effort": "high"},
     "security": {"model": "opus", "effort": "high"},
-    "developer": {"model": "sonnet", "effort": "medium"},
-    "tester": {"model": "sonnet", "effort": "medium"},
+    "developer": {"model": "sonnet", "effort": "high"},
+    "tester": {"model": "sonnet", "effort": "high"},
     "reviewer": {"model": "opus", "effort": "high"},
-    "general": {"model": "sonnet", "effort": "medium"}
+    "general": {"model": "sonnet", "effort": "high"}
   },
   "artifacts": [
     {"id": "tdd", "title": "Technical design (TDD)", "path": "docs/tdd.md",

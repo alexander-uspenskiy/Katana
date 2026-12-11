@@ -3,7 +3,7 @@ name: general
 title: General Purpose Agent
 role: Does any task the plan gives it, with every tool Katana allows
 model: sonnet
-effort: medium
+effort: high
 writes_code: yes
 tools: Read, Write, Edit, MultiEdit, Glob, Grep, LS, NotebookRead, NotebookEdit, TodoWrite, WebSearch, WebFetch, Bash(git *), Bash(python3 *), Bash(pytest *), Bash(node *), Bash(npm *), Bash(npx *), Bash(make *), Bash(ls *), Bash(mkdir *), Bash(chmod *)
 ---

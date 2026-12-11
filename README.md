@@ -239,7 +239,7 @@ command. Bare `Bash`, `Bash(*)`, shells, and network or system commands such as 
   or every agent in the plan.
 - Three presets set every agent's model and effort in one click, and you can adjust each agent afterwards:
   - **Fast:** Sonnet and Haiku at low effort.
-  - **Balanced:** the shipped defaults.
+  - **Balanced:** the shipped defaults: Opus for design and review and Sonnet for building and testing, every agent at high effort.
   - **Max quality:** Opus at high or xhigh effort.
 
 **Budgets** (off by default) count every token type, as the Overview's Spent tokens does:

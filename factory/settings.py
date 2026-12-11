@@ -210,7 +210,7 @@ def custom_agent(name: str, spec: dict) -> dict:
     prompt = str(spec.get("prompt") or "").strip()
     tools = spec.get("tools")
     return {"name": name, "title": str(spec.get("title") or name), "role": str(spec.get("role") or ""),
-            "model": "sonnet", "effort": "medium", "prompt": prompt, "default_prompt": prompt, "prompt_override": False,
+            "model": "sonnet", "effort": "high", "prompt": prompt, "default_prompt": prompt, "prompt_override": False,
             "writes_code": "yes" if spec.get("writes_code") else "no", "custom": True,
             "tools": list(tools) if isinstance(tools, list) else list(DEFAULT_TOOLS)}
 

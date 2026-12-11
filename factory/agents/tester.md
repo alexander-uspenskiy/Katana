@@ -3,7 +3,7 @@ name: tester
 title: Tester
 role: Writes and runs tests for every acceptance criterion
 model: sonnet
-effort: medium
+effort: high
 writes_code: yes
 tools: Read, Write, Edit, Glob, Grep, Bash(git *), Bash(python3 *), Bash(pytest *), Bash(node *), Bash(npm *), Bash(npx *), Bash(make *), Bash(ls *)
 ---
