@@ -23,7 +23,8 @@ import projects
 REPO = Path(__file__).resolve().parent.parent
 AUTH_PATH = projects.USER_DIR / "auth.json"
 KEYCHAIN_SERVICE = "katana"
-METHODS = ("subscription", "api_key")
+METHODS = ("subscription", "api_key", "atom")
+ATOM_DEFAULT = {"url": "http://127.0.0.1:8080", "model": "qwen3.8-27b"}  # Atom's llama-server (Anthropic-compatible /v1/messages)
 
 # Providers whose keys Katana stores. Only the Anthropic key is used today, and only in API key mode.
 PROVIDERS = {
@@ -83,7 +84,13 @@ def subscription_env() -> dict:
 def agent_env() -> dict:
     """The environment for agent CLI calls: the subscription env, plus the Anthropic key in API key mode."""
     env = subscription_env()
-    if method() == "api_key":
+    if method() == "atom":
+        a = atom_config()
+        env.update(ANTHROPIC_BASE_URL=a["url"], ANTHROPIC_AUTH_TOKEN="atom-local", ANTHROPIC_MODEL=a["model"],
+                   ANTHROPIC_DEFAULT_OPUS_MODEL=a["model"], ANTHROPIC_DEFAULT_SONNET_MODEL=a["model"],
+                   ANTHROPIC_DEFAULT_HAIKU_MODEL=a["model"], ANTHROPIC_SMALL_FAST_MODEL=a["model"],
+                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
+    elif method() == "api_key":
         key = get_key("anthropic")
         if key:
             env["ANTHROPIC_API_KEY"] = key
@@ -102,6 +109,13 @@ def claude_login(claude: str) -> dict:
 
 def check(claude: str) -> dict:
     """Before a scan: makes sure the agents can sign in. Returns what the heartbeat records."""
+    if method() == "atom":
+        a = atom_config()
+        error = atom_probe(a["url"])
+        if error:
+            raise SystemExit(f"Agents are set to use Atom at {a['url']}, but it isn't reachable ({error}). "
+                             "Start it with `ops/start.sh` in the Atom project, or switch the sign-in method.")
+        return {"mode": "atom", "method": "atom", "subscription": None, "key": None, "atom": a}
     if method() == "api_key":
         key = get_key("anthropic")
         if not key:
@@ -129,11 +143,54 @@ def method() -> str:
     return value if value in METHODS else "subscription"
 
 
-def set_method(value: str) -> None:
+def _read() -> dict:
+    try:
+        data = json.loads(AUTH_PATH.read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _write(data: dict) -> None:
     AUTH_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = AUTH_PATH.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"claude": value}, indent=2) + "\n")
+    tmp.write_text(json.dumps(data, indent=2) + "\n")
     tmp.replace(AUTH_PATH)
+    _status_cache["at"] = 0
+
+
+def set_method(value: str) -> None:
+    _write(dict(_read(), claude=value))
+
+
+def atom_config() -> dict:
+    """Where Atom's model server is: {"url", "model"}. The URL has no /v1: the CLI adds /v1/messages itself."""
+    saved = _read().get("atom")
+    saved = saved if isinstance(saved, dict) else {}
+    return {k: str(saved.get(k) or v) for k, v in ATOM_DEFAULT.items()}
+
+
+def set_atom_config(url: str, model: str) -> str | None:
+    """Saves Atom's address and model name. Returns an error message, or None."""
+    url, model = url.strip().rstrip("/"), model.strip()
+    if url.endswith("/v1"):
+        url = url[:-3]
+    if not re.match(r"^https?://[^\s/]+(:\d+)?$", url):
+        return "Atom's address should look like http://127.0.0.1:8080."
+    if not re.match(r"^[A-Za-z0-9_.:\-/]{1,100}$", model):
+        return "The model name can only use letters, digits and . _ : - /"
+    _write(dict(_read(), atom={"url": url, "model": model}))
+    return None
+
+
+def atom_probe(url: str) -> str | None:
+    """None when Atom's model server answers on /v1/models, else a short reason."""
+    import urllib.request
+    try:
+        with urllib.request.urlopen(url + "/v1/models", timeout=3) as r:
+            return None if r.status == 200 else f"HTTP {r.status}"
+    except Exception as e:  # unreachable, refused, timeout
+        return str(getattr(e, "reason", e))
 
 
 # ---------------------------------------------------------------- secret store
@@ -183,8 +240,14 @@ def status(fresh: bool = False) -> dict:
         providers.append(dict(p, id=pid, saved=bool(key), hint=hint(key), env_set=bool(os.environ.get(p["env"]))))
     mode = method()
     has_api_key = providers[0]["saved"]
+    atom = atom_config()
+    atom_error = atom_probe(atom["url"]) if mode == "atom" else None
     if not cli:
         ready, message = False, cli_error
+    elif mode == "atom":
+        ready = atom_error is None
+        message = f"Agents use Atom's local model {atom['model']} at {atom['url']}, with no per-token cost." if ready \
+            else f"Atom isn't reachable at {atom['url']} ({atom_error}). Start it with ops/start.sh in the Atom project."
     elif mode == "api_key":
         ready = has_api_key
         message = "Agents use your Anthropic API key, billed per token." if ready \
@@ -194,7 +257,7 @@ def status(fresh: bool = False) -> dict:
         message = f"Agents use your Claude {login['subscriptionType'].capitalize()} subscription." if ready \
             else "Not signed in to a Claude subscription. Run claude auth login, or add an Anthropic API key " \
                  "and switch agents to it."
-    value = {"method": mode, "methods": list(METHODS), "ready": ready, "message": message, "cli": cli,
+    value = {"method": mode, "methods": list(METHODS), "atom": atom, "ready": ready, "message": message, "cli": cli,
              "claude": {"logged_in": bool(login.get("loggedIn")), "subscription": login.get("subscriptionType"),
                         "auth_method": login.get("authMethod"), "email": login.get("email"),
                         "org": login.get("orgName")},

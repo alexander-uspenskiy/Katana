@@ -173,7 +173,7 @@ tokens. Each condition has a metric, an operator, a threshold and a severity (`b
 | [config/defaults.json](config/defaults.json) | Default trigger, mode, limits, parallelism, gate commands, agents, budgets, notifications and plan |
 | `~/.katana/projects.json` | The registered projects and the active one |
 | `<project>/katana.config.json` | That project's changes to the defaults, written by the setup wizard and Settings tab |
-| `~/.katana/auth.json` | How agents sign in: `subscription` or `api_key`. The keys themselves are in the system secret store, not in any file |
+| `~/.katana/auth.json` | How agents sign in: `subscription`, `api_key` or `atom` (plus Atom's address and model). The keys themselves are in the system secret store, not in any file |
 | `~/.katana/agents/<name>.md` | Your edited agent prompts, written by Settings → Agents → Prompt. Shared by all projects |
 | `<project>/.katana/runs/<id>/` | Per run: `workspace/` (the generated project, its own git repo), `reports/`, `logs/`, `gates/`, `state.json`, `SUMMARY.md` |
 | `~/.katana/projects/<key>/logs/` | That project's `factory.log` and `worker.log` (`<key>` is the project folder's name plus a short hash of its path) |
@@ -201,6 +201,14 @@ Switch to **Anthropic API key** there and the agents get the saved key instead, 
 file: the macOS login keychain, Windows Credential Manager, or the Linux keyring through `secret-tool` (from the
 libsecret-tools package). The dashboard shows only their last four characters. Only the Anthropic key reaches agents, and only in
 API key mode. The choice is shared by all projects and saved in `~/.katana/auth.json`.
+
+**Atom (local model):** the third option, **Atom (local model)**, runs the same agents on the model served by your
+[Atom](../Atom) project. Katana still launches `claude -p`, but points it at Atom's llama-server through the
+Anthropic-compatible `/v1/messages` API (`ANTHROPIC_BASE_URL`, default `http://127.0.0.1:8080`) and maps every Claude
+model name to the one local model (default `qwen3.8-27b`). Set the address and model name in Settings → Authentication.
+Start Atom first (`ops/start.sh`); before each scan Katana checks `/v1/models` and stops with a clear message if it is
+down. No per-token cost, and nothing leaves your machine, but tool use, the `--json-schema` router and long agent runs
+are only as good as the local model. Switching back is one click and applies from the next stage.
 
 **Recovery:**
 - If a usage limit is hit, the run pauses and resumes on the next scan.

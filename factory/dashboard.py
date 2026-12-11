@@ -556,8 +556,12 @@ def post_auth(body: dict) -> tuple:
         auth.delete_key(provider)
     elif action == "method":
         if body.get("method") not in auth.METHODS:
-            return 400, {"ok": False, "errors": ["Choose the subscription or an API key."]}
+            return 400, {"ok": False, "errors": ["Choose the subscription, an API key or Atom."]}
         auth.set_method(body["method"])
+    elif action == "atom-config":
+        error = auth.set_atom_config(str(body.get("url") or ""), str(body.get("model") or ""))
+        if error:
+            return 400, {"ok": False, "errors": [error], "auth": auth.status(fresh=True)}
     elif action != "refresh":
         return 400, {"ok": False, "errors": ["Unknown action."]}
     return 200, {"ok": True, "auth": auth.status(fresh=True)}

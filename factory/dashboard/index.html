@@ -1126,7 +1126,7 @@ function renderTop(d) {
   $("runBtn").disabled = busy;
   $("runBtn").textContent = busy ? "Running…" : "Run now";
   renderNext();
-  $("foot").innerHTML = `Refreshes every 5 s · project folder <span class="mono">${esc(d.home)}</span> · dollar figures are the API-equivalent list price; runs are billed to ${(d.auth || {}).method === "api_key" ? "your Anthropic API account" : "your subscription"}.`;
+  $("foot").innerHTML = `Refreshes every 5 s · project folder <span class="mono">${esc(d.home)}</span> · dollar figures are the API-equivalent list price; runs are billed to ${(d.auth || {}).method === "api_key" ? "your Anthropic API account" : (d.auth || {}).method === "atom" ? "nobody (local Atom model)" : "your subscription"}.`;
 }
 function renderNext() {
   const d = ui.data; if (!d || !d.project) return;
@@ -1197,7 +1197,7 @@ function renderKpis(d) {
     ${stack(tokens, total)}
     ${tokenLegend(tokens)}
     ${sparkCols(d)}
-    <div class="foot">API-equivalent value <b class="ink2">${usd(cost)}</b> · billed to ${(d.auth || {}).method === "api_key" ? "API account" : "subscription"} · output ${compact(tokens.output)} of ${compact(total)}</div>
+    <div class="foot">API-equivalent value <b class="ink2">${usd(cost)}</b> · billed to ${(d.auth || {}).method === "api_key" ? "API account" : (d.auth || {}).method === "atom" ? "local Atom (free)" : "subscription"} · output ${compact(tokens.output)} of ${compact(total)}</div>
   </div>
   <div class="card tile"><div class="label">Active agents</div><div class="value">${liveAgents.length}<small> / ${d.settings.max_parallel || 1} at once</small></div>
     <div class="foot">${liveAgents.length ? liveAgents.map((x) => esc(agentInfo(x.current.agent).title)).join(", ") + " working" : live.length ? "Katana is measuring a gate" : "No agent running now"}</div></div>
@@ -2303,11 +2303,12 @@ function authSection() {
 const AUTH_TEXT = {
   subscription: ["Claude subscription", "Flat cost within your plan’s usage limits. Katana removes API keys and provider variables from the agents’ environment."],
   api_key: ["Anthropic API key", "Billed per token to your API account, with no subscription usage window. Uses the Anthropic key saved below."],
+  atom: ["Atom (local model)", "Runs the agents on the local model served by your Atom project, through its Anthropic-compatible API. No per-token cost, and nothing leaves your machine. Quality and tool use depend on the local model."],
 };
 function authBox(a) {
   if (!a) return `<div class="empty">Checking sign-in…</div>`;
   const cl = a.claude || {}, anth = a.providers.find((p) => p.id === "anthropic") || {};
-  const head = a.ready ? "Ready" : a.method === "api_key" ? "API key needed" : "Sign-in needed";
+  const head = a.ready ? "Ready" : a.method === "api_key" ? "API key needed" : a.method === "atom" ? "Atom not reachable" : "Sign-in needed";
   const login = cl.subscription ? `${esc(cap1(cl.subscription))}${cl.email ? ` · ${esc(cl.email)}` : ""}` : cl.logged_in ? "Signed in, but not with a subscription" : "Not signed in";
   const keyRow = (p) => `<div class="key-row">
       <div class="who"><div><b>${esc(p.title)}</b> <span class="mono muted" style="font-size:12px">${esc(p.env)}</span></div>
@@ -2322,6 +2323,9 @@ function authBox(a) {
       <div style="grid-column:1 / -1"><dt>Claude CLI</dt><dd class="mono" style="word-break:break-all">${esc(a.cli || "not found")}</dd></div></dl>
     <div class="field"><span>Agents sign in with</span><div class="modes" role="radiogroup" aria-label="How agents sign in">${a.methods.map((m) => `<label class="mode-card"><input type="radio" name="auth-method" value="${m}" data-auth-method ${a.method === m ? "checked" : ""}><div><b>${AUTH_TEXT[m][0]}</b><p>${AUTH_TEXT[m][1]}</p></div></label>`).join("")}</div>
       ${a.method === "api_key" && !anth.saved ? `<small>${icon("warn", 12)} Save an Anthropic API key below, or scans stop with “API key needed”.</small>` : ""}</div>
+    ${a.method === "atom" ? `<div class="field" style="margin-top:12px"><span>Atom server</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><input type="text" data-atom-url value="${esc(a.atom.url)}" aria-label="Atom address" placeholder="http://127.0.0.1:8080" style="flex:2;min-width:220px"><input type="text" data-atom-model value="${esc(a.atom.model)}" aria-label="Atom model name" placeholder="qwen3.8-27b" style="flex:1;min-width:160px"><button class="btn" data-atom-save>Save</button></div>
+      <small>Start Atom's model server first (<span class="mono">ops/start.sh</span> in the Atom project). Agents see this one model under every Claude model name.</small></div>` : ""}
     <div class="field" style="margin-top:16px"><span>API keys</span></div>
     ${a.providers.map(keyRow).join("")}
     <p class="sec-desc">Keys are saved in your ${esc(a.key_store || "system keychain")} under the service <span class="mono">${esc(a.keychain_service)}</span>, never in a settings file or <span class="mono">.env</span>, and the dashboard never sends them back to this page. Agents get only the Anthropic key, and only when they sign in with an API key. The OpenAI and Gemini keys are stored for later use; agents don’t receive them.</p>`;
@@ -2342,6 +2346,10 @@ async function authAct(body, done) {
   } catch (e) { toast("Couldn’t reach the dashboard server."); }
   paintAuth(); fetchState();
 }
+async function saveAtom() {
+  const v = (k) => (document.querySelector(`[data-atom-${k}]`) || {}).value || "";
+  await authAct({ action: "atom-config", url: v("url"), model: v("model") }, "Atom server saved.");
+}
 async function saveKey(id) {
   const input = document.querySelector(`[data-auth-key="${id}"]`), key = input ? input.value.trim() : "";
   if (!key) { toast("Paste the key first."); if (input) input.focus(); return; }
@@ -2350,7 +2358,7 @@ async function saveKey(id) {
 }
 async function setAuthMethod(m) {
   if (m === "api_key" && !confirm("Switch agents to your Anthropic API key? From the next stage, runs are billed per token to your API account instead of using your subscription.")) { paintAuth(); return; }
-  await authAct({ action: "method", method: m }, m === "api_key" ? "Agents now sign in with your Anthropic API key." : "Agents now sign in with your Claude subscription.");
+  await authAct({ action: "method", method: m }, m === "api_key" ? "Agents now sign in with your Anthropic API key." : m === "atom" ? "Agents now use Atom's local model." : "Agents now sign in with your Claude subscription.");
 }
 function serviceSection() {
   return `<section class="card" data-group="System"><div class="card-h"><h2>Service</h2><span class="sub">the background task that scans on a schedule · buttons act immediately</span>
@@ -2461,6 +2469,7 @@ async function onControlClick(t, s, c) {
   if (t.dataset.preset) { applyPreset(s, c, t.dataset.preset); renderSettings(); toast(`${c.options.presets[t.dataset.preset].title} preset applied. Adjust any agent, then save.`); return true; }
   if (t.dataset.svc) { await serviceAct(t.dataset.svc); return true; }
   if (t.dataset.authSave) { await saveKey(t.dataset.authSave); return true; }
+  if (t.hasAttribute("data-atom-save")) { await saveAtom(); return true; }
   if (t.dataset.authDel) {
     const p = ui.auth.providers.find((x) => x.id === t.dataset.authDel);
     if (confirm(`Remove the ${p.title} key from the saved keys?`)) await authAct({ action: "delete-key", provider: p.id }, `${p.title} key removed.`);
