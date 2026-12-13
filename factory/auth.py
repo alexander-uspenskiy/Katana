@@ -38,6 +38,9 @@ PROVIDERS = {
     "gemini": {"title": "Google Gemini", "env": "GEMINI_API_KEY", "prefix": "",
                "console": "https://aistudio.google.com/apikey"},
 }
+ATOM_MAX_OUTPUT = int(os.environ.get("KATANA_ATOM_MAX_OUTPUT", 24000))        # tokens per reply, at most
+ATOM_AUTOCOMPACT_PCT = int(os.environ.get("KATANA_ATOM_AUTOCOMPACT_PCT", 60))  # % of the window that triggers compaction
+ATOM_THINKING_TOKENS = int(os.environ.get("KATANA_ATOM_THINKING_TOKENS", 8192))  # thinking budget per reply
 KEY_PATTERN = re.compile(r"^[A-Za-z0-9_\-.:+/=]{16,512}$")
 
 # Any of these would make the CLI bill an API account instead of the subscription.
@@ -98,9 +101,15 @@ def agent_env() -> dict:
                    # auto-compact keeps each call inside a llama-server slot.
                    CLAUDE_CODE_MAX_CONTEXT_TOKENS=str(atom_context(a["url"])),
                    # The CLI caps one reply at 32k tokens. A long file in one Write call, plus the thinking before it,
-                   # can pass that and arrive cut off as unparseable JSON, so allow long replies (kept well inside
-                   # the slot's window).
-                   CLAUDE_CODE_MAX_OUTPUT_TOKENS=str(min(64000, atom_context(a["url"]) // 3)))
+                   # can pass that and arrive cut off as unparseable JSON, so allow long replies. Keep them well under
+                   # the window: auto-compact sends the whole conversation plus a summary reply, so a window of
+                   # 172k with a 140k conversation and a 57k reply limit left no room, and compaction looped forever.
+                   CLAUDE_CODE_MAX_OUTPUT_TOKENS=str(min(ATOM_MAX_OUTPUT, atom_context(a["url"]) // 6)),
+                   # Start compacting early enough that the summary call fits in the window.
+                   CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=str(ATOM_AUTOCOMPACT_PCT),
+                   # Keep the requested effort ("high") but cap how many tokens one reply may think, so a reasoning
+                   # run can't eat the window. The Atom adapter passes an explicit budget through unchanged.
+                   MAX_THINKING_TOKENS=str(ATOM_THINKING_TOKENS))
     elif method() == "api_key":
         key = get_key("anthropic")
         if key:

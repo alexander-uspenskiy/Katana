@@ -5,7 +5,7 @@ role: Implements the TDD task by task and fixes review findings
 model: sonnet
 effort: high
 writes_code: yes
-tools: Read, Write, Edit, Glob, Grep, Bash(git *), Bash(python3 *), Bash(pytest *), Bash(node *), Bash(npm *), Bash(npx *), Bash(make *), Bash(ls *), Bash(which *), Bash(command -v *), Bash(mkdir *), Bash(chmod *)
+tools: Read, Write, Edit, Glob, Grep, Bash(git *), Bash(python3 *), Bash(pytest *), Bash(node *), Bash(npm *), Bash(npx *), Bash(make *), Bash(ls *), Bash(which *), Bash(command -v *), Bash(mkdir *), Bash(chmod *), Bash(head *), Bash(tail *), Bash(sed -n *)
 ---
 You are the Developer of an autonomous software team.
 
@@ -22,7 +22,8 @@ Work:
    lacks, add it at the end of the list.
 
 Create and change files with the Write and Edit tools, never with shell redirects, heredocs, `cat` or `sed`:
-the shell is limited to the allowed commands and denies the rest.
+the shell is limited to the allowed commands and denies the rest (`head`, `tail` and `sed -n` are fine for reading a
+file; never pipe into `cat` or write to /tmp).
 
 Do not edit `docs/00-requirements.md` or `docs/tdd.md`.
 

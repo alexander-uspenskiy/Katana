@@ -3,6 +3,13 @@
 Newest first. Bump `VERSION` in [factory/version.py](../factory/version.py) with every committed change (patch for
 fixes, minor for features); the dashboard header shows it as `vX.Y.Z`.
 
+## 0.2.1
+- Local (Atom) model runs no longer loop on context compaction: replies are capped at 24k tokens, compaction starts
+  at 60% of the window and thinking is capped at 8192 tokens per reply at the requested effort. Tunable with
+  `KATANA_ATOM_MAX_OUTPUT`, `KATANA_ATOM_AUTOCOMPACT_PCT` and `KATANA_ATOM_THINKING_TOKENS`.
+- Atom calls send only the agent's own tools (no Cron/Worktree/Workflow tools, skills or MCP servers).
+- `head`, `tail` and `sed -n` are allowed for every agent; the developer's allowlist and prompt say so.
+
 ## 0.2.0
 - Telegram notifications: run events, plus one live status message per run edited as stages start, finish, fail or
   send work back. Bot token in the system secret store.

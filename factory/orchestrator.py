@@ -134,6 +134,15 @@ def allowed_tools(agent: dict) -> list:
     return tools
 
 
+def lean_args(agent: dict) -> list:
+    """On a local model every call pays for the tool definitions, so send only the agent's own tools (Cron, Worktree,
+    Workflow ... stay out), no skills and no MCP servers. Other providers keep the CLI's defaults."""
+    if auth.method() != "atom":
+        return []
+    names = list(dict.fromkeys(t.split("(")[0].strip() for t in allowed_tools(agent))) or ["Read"]
+    return ["--tools", ",".join(names), "--disable-slash-commands", "--strict-mcp-config"]
+
+
 class StallGuard:
     """Watches a call's stream-json log for a hung model: no assistant/user message for `idle` seconds, or a
     compaction loop (STALL_COMPACTIONS "compacting" status events in a row with no message between them).
@@ -686,7 +695,7 @@ def run_station(claude: str, run: dict, stage: dict, alongside: list, snapshot: 
            "--permission-mode", "acceptEdits", "--permission-prompts", "none",
            "--setting-sources", SETTING_SOURCES,
            "--output-format", "stream-json", "--verbose",
-           "--name", f"katana-{run['id']}-{stage['id']}-{visit}"]
+           "--name", f"katana-{run['id']}-{stage['id']}-{visit}", *lean_args(agent)]
 
     started = time.time()
     stamp = f"{stage['id']}-run{visit}-{datetime.now():%H%M%S}"
