@@ -3,6 +3,11 @@
 Newest first. Bump `VERSION` in [factory/version.py](../factory/version.py) with every committed change (patch for
 fixes, minor for features); the dashboard header shows it as `vX.Y.Z`.
 
+## 0.3.0
+- Plans: a project keeps named plans (stages, model and effort per agent, provider). Shipped: Anthropic (Claude with
+  effort) and Qwen4 (local, high effort). Add, rename, switch, edit and delete them in Settings → Plans; the active
+  plan picks Claude or local Qwen for new runs.
+
 ## 0.2.3
 - The usage overview no longer counts runs as running when their folder was deleted mid-run: those records show as
   `removed` (their history and tokens stay).

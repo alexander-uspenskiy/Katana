@@ -1815,6 +1815,7 @@ function renderSettings() {
     </div>
   </div></section>
 
+  ${plansSection(c, s)}
   ${agentsSection(c, s)}
 
   <section class="card"><div class="card-h"><h2>Parallel stages &amp; quality gates</h2><span class="sub">how phases run, and how Katana measures gate steps</span></div><div class="card-b">
@@ -1954,6 +1955,8 @@ function onSettingsInput(e) {
     const k = t.dataset.k;
     s[k] = t.type === "checkbox" ? t.checked : t.type === "number" ? (t.value === "" ? "" : Number(t.value)) : t.value;
     if (k === "mode") { renderSettings(); return; }
+  } else if (t.dataset.plan !== undefined) {
+    onPlanInput(t, s, e);
   } else if (t.dataset.userPublish !== undefined) {
     s.user_publish = t.value;
     renderSettings();
@@ -1998,6 +2001,7 @@ function onSettingsInput(e) {
 }
 async function onSettingsClick(t) {
   const s = ui.draft, c = ui.cfg, act = t.dataset.act;
+  if (act === "plan-new" || act === "plan-delete") { onPlanAction(act, s, c); return true; }
   if (t.dataset.agent && t.dataset.f === "effort") {
     s.agents[t.dataset.agent] = Object.assign({}, s.agents[t.dataset.agent], { effort: t.dataset.v });
     t.parentElement.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === t)));
@@ -2170,7 +2174,7 @@ async function sendSubmit(e) {
 
 /* ---------- settings: agents, budgets, notifications, service ---------- */
 // Settings sections are found by their <h2>; a section can set data-group to choose its group in the side nav.
-const NAV_GROUPS = { "Project": "Project", "How the SDLC runs": "Project", "Agents": "Agents & plan", "Plan": "Agents & plan" };
+const NAV_GROUPS = { "Project": "Project", "How the SDLC runs": "Project", "Plans": "Agents & plan", "Agents": "Agents & plan", "Plan": "Agents & plan" };
 const EVENT_TEXT = { done: "Done", failed: "Failed", blocked: "Blocked", paused: "Paused (usage limit or budget)", approval: "Waiting for my decision at a manual gateway" };
 const SVC_BUSY = { install: "Installing…", start: "Starting…", stop: "Stopping…", uninstall: "Uninstalling…" };
 const M = 1e6;
@@ -2248,11 +2252,80 @@ function gitSection(c, s) {
     <p class="sec-desc">A run works in a clone, on the branch <span class="mono">katana/&lt;run-id&gt;</span>, with no link back to your repository, so agents cannot push anything. When the run ends, Katana fetches that branch into your repository (your checkout, current branch and uncommitted files are not touched) and then publishes it itself, with your own git and gh credentials, as chosen above. The run sees committed code only.</p>
   </div></section>`;
 }
+/* ---------- plans: a named set of stages + models + effort, tied to a provider, per project ---------- */
+const planProviderOf = (s) => ((s.plans || {})[s.active_plan] || {}).provider || "anthropic";
+function modelChoices(c, s, current) {
+  const list = c.options.models.slice();
+  if (planProviderOf(s) === "atom" && !list.includes(c.options.qwen_model)) list.push(c.options.qwen_model);
+  if (current && !list.includes(current)) list.push(current);
+  return list;
+}
+function stashPlan(s) {  // the stages and agents on screen belong to the active plan
+  const p = (s.plans || {})[s.active_plan]; if (!p) return;
+  p.pipeline = clone(s.pipeline);
+  p.agents = Object.fromEntries(Object.entries(s.agents).map(([n, a]) => [n, { model: a.model, effort: a.effort }]));
+}
+function loadPlan(s, id) {
+  s.active_plan = id;
+  const p = s.plans[id];
+  s.pipeline = phasesOf(clone(p.pipeline || []));
+  Object.entries(p.agents || {}).forEach(([n, a]) => { s.agents[n] = Object.assign({}, s.agents[n], { model: a.model, effort: a.effort }); });
+}
+function plansSection(c, s) {
+  const plans = s.plans || {}, ids = Object.keys(plans), cur = plans[s.active_plan] || {};
+  const prov = c.options.plan_providers || {};
+  return `<section class="card" id="plansCard"><div class="card-h"><h2>Plans</h2><span class="sub">stages, models and effort for one provider, saved with this project</span>
+    <div class="right"><button class="btn" data-act="plan-new">+ New plan (copy of this one)</button>
+    <button class="btn" data-act="plan-delete" ${ids.length < 2 ? "disabled" : ""}>Delete this plan</button></div></div><div class="card-b">
+    <div class="row-fields">
+      <label class="field"><span>Active plan</span><select data-plan="active" aria-label="Active plan">${ids.map((id) => `<option value="${esc(id)}" ${id === s.active_plan ? "selected" : ""}>${esc(plans[id].title)} · ${esc(prov[plans[id].provider] || plans[id].provider)}</option>`).join("")}</select>
+        <small>New runs use this plan. Edit its stages and agents below, then save.</small></label>
+      <label class="field"><span>Name</span><input type="text" maxlength="40" data-plan="title" value="${esc(cur.title || "")}" spellcheck="false"></label>
+      <label class="field"><span>Provider</span><select data-plan="provider" aria-label="Plan provider">${Object.entries(prov).map(([k, v]) => `<option value="${esc(k)}" ${k === cur.provider ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>
+        <small>${cur.provider === "atom" ? `Every agent runs on the local model (${esc(c.options.qwen_model)}) through Atom.` : "Claude, by your subscription or API key (see Authentication)."}</small></label>
+    </div>
+    <p class="sec-desc">A plan is only a property of this project. Switching plans swaps the stages, models and effort you see below; nothing is saved until you press Save.</p>
+  </div></section>`;
+}
+function onPlanInput(t, s, e) {
+  const k = t.dataset.plan, c = ui.cfg;
+  if (k === "active") { if (e.type !== "change") return; stashPlan(s); loadPlan(s, t.value); renderSettings(); return; }
+  const p = s.plans[s.active_plan];
+  if (k === "title") { p.title = t.value.slice(0, 40); if (e.type === "change") renderSettings(); return; }
+  if (k === "provider") {
+    if (e.type !== "change") return;
+    p.provider = t.value;
+    Object.keys(s.agents).forEach((n) => {  // a Claude plan can't keep a local model id
+      const m = (s.agents[n] || {}).model;
+      if (p.provider === "anthropic" && !c.options.models.includes(m)) s.agents[n] = Object.assign({}, s.agents[n], { model: (c.defaults.agents[n] || {}).model || "sonnet" });
+      if (p.provider === "atom") s.agents[n] = Object.assign({}, s.agents[n], { model: c.options.qwen_model });
+    });
+    renderSettings();
+  }
+}
+function onPlanAction(act, s, c) {
+  stashPlan(s);
+  const ids = Object.keys(s.plans);
+  if (act === "plan-new") {
+    if (ids.length >= 12) { toast("At most 12 plans."); return; }
+    const src = s.plans[s.active_plan];
+    let n = ids.length + 1, id; do { id = "plan-" + n++; } while (s.plans[id]);
+    s.plans[id] = clone(src); s.plans[id].title = (src.title + " copy").slice(0, 40);
+    loadPlan(s, id); renderSettings(); toast("New plan added as a copy. Rename it, adjust it and save.");
+  } else if (act === "plan-delete") {
+    if (ids.length < 2) return;
+    if (!confirm(`Delete the plan “${s.plans[s.active_plan].title}”? This applies when you save.`)) return;
+    delete s.plans[s.active_plan];
+    loadPlan(s, Object.keys(s.plans)[0]); renderSettings();
+  }
+}
+
 function agentsSection(c, s) {
   return `<section class="card"><div class="card-h"><h2>Agents</h2><span class="sub">a preset, then fine-tune each agent</span>
     <div class="right"><button class="btn" data-act="reset-agents">Reset to defaults</button></div></div><div class="card-b">
-    <div id="presetBox">${presetCards(c, matchingPreset(s, c), "data-preset")}</div>
-    <p class="sec-desc">A preset sets every agent’s model and effort in one click. Adjust any agent below afterwards; nothing is saved until you press Save.</p>
+    ${planProviderOf(s) === "atom" ? `<p class="sec-desc">This plan runs on the local Qwen model, so the Claude presets don’t apply. Set the model and effort per agent below.</p>`
+      : `<div id="presetBox">${presetCards(c, matchingPreset(s, c), "data-preset")}</div>
+    <p class="sec-desc">A preset sets every agent’s model and effort in one click. Adjust any agent below afterwards; nothing is saved until you press Save.</p>`}
     <div class="agent-eds">${Object.keys(c.catalog).map((n) => agentEditor(c, s, n)).join("")}</div>
     <p class="sec-desc">Model names are aliases for the latest model of each family. Higher effort thinks longer: better results, more of your usage.</p>
   </div></section>`;
@@ -2267,7 +2340,7 @@ function agentEditor(c, s, n) {
       <div class="t"><b>${esc(a.title)}</b>${a.custom ? ` <span class="chip accent">custom agent</span>` : ""}${on ? "" : ` <span class="chip">disabled</span>`}<div class="muted">${esc(a.role || "")}</div></div>
       <label class="switch"><input type="checkbox" data-agent="${n}" data-f="enabled" ${on ? "checked" : ""} aria-label="${esc(a.title)} enabled"><span>${on ? "Enabled" : "Disabled"}</span></label></div>
     <div class="ae-main">
-      <label class="field"><span>Model</span><select data-agent="${n}" data-f="model" aria-label="${esc(a.title)} model">${c.options.models.map((m) => `<option value="${m}" ${m === v.model ? "selected" : ""}>${modelLabel(m) === modelName(m) ? cap1(m) : modelLabel(m)}</option>`).join("")}</select></label>
+      <label class="field"><span>Model</span><select data-agent="${n}" data-f="model" aria-label="${esc(a.title)} model">${modelChoices(c, s, v.model).map((m) => `<option value="${esc(m)}" ${m === v.model ? "selected" : ""}>${c.options.models.includes(m) ? (modelLabel(m) === modelName(m) ? cap1(m) : modelLabel(m)) : esc(m)}</option>`).join("")}</select></label>
       <div class="field"><span>Effort</span>${effortOk() ? `<div class="effort-pick" role="group" aria-label="${esc(a.title)} effort">${c.options.efforts.map((e) => `<button type="button" data-agent="${n}" data-f="effort" data-v="${e}" aria-pressed="${v.effort === e}">${e}</button>`).join("")}</div>${provider() && provider().effort.via === "adapter" ? `<small class="muted">Sent to Atom's adapter, which turns it into the local model's reasoning effort.</small>` : ""}` : `<div class="muted" style="font-size:12.5px;line-height:1.4">${esc((provider().effort || {}).note || "")} Saved as ${esc(v.effort)} for when you switch back.</div>`}</div>
       <div class="field"><span>Used in</span><div class="used">${esc(used)}</div></div>
     </div>

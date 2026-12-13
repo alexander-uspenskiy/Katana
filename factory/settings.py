@@ -35,6 +35,13 @@ PROMPTS_DIR = projects.USER_DIR / "agents"  # prompt overrides edited in the das
 MODELS = ["fable", "opus", "sonnet", "haiku"]
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 MODES = ["deterministic", "auto"]
+# A plan is a named, per-project set of stages (the pipeline) and the model and effort of every agent, tied to the
+# provider that serves those models: "anthropic" (Claude, by subscription or API key) or "atom" (a local Qwen model).
+PLAN_PROVIDERS = {"anthropic": "Anthropic (Claude)", "atom": "Qwen on Atom (local)"}
+QWEN_MODEL = "qwen4-35b-a3b-uncensored"
+MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{1,80}$")  # an Atom model id such as qwen4-35b-a3b-uncensored
+PLAN_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,29}$")
+MAX_PLANS = 12
 # What starts a project's runs. folder-interval and folder-watch are run by the service; once and manual
 # only by Run now in the dashboard or `orchestrator.py run`. See factory/triggers/ for the connectors.
 TRIGGERS = ["folder-interval", "folder-watch", "once", "manual"]
@@ -151,7 +158,55 @@ def load(project: Path | None = None) -> dict:
         else:
             merged[key] = value
     merged["pipeline"] = phases(merged.get("pipeline"))
+    ensure_plans(merged)
+    plan = merged["plans"][merged["active_plan"]]
+    merged["pipeline"] = phases(plan.get("pipeline"))  # the working pipeline and models are the active plan's
+    for name, a in (plan.get("agents") or {}).items():
+        if isinstance(a, dict) and name in merged["agents"]:
+            merged["agents"][name].update({k: a[k] for k in ("model", "effort") if a.get(k)})
     return merged
+
+
+def plan_agents(agents: dict, provider: str) -> dict:
+    """{agent: {model, effort}} from a settings agents block; a model the provider can't serve becomes its default."""
+    base = defaults()["agents"]
+    out = {}
+    for name, a in (agents or {}).items():
+        a = a if isinstance(a, dict) else {}
+        d = base.get(name) or {"model": "sonnet", "effort": "high"}
+        model = a.get("model") if valid_model(a.get("model"), provider) else d["model"]
+        out[name] = {"model": model, "effort": a.get("effort") if a.get("effort") in EFFORTS else d["effort"]}
+    return out
+
+
+def valid_model(model, provider: str) -> bool:
+    return model in MODELS or (provider == "atom" and isinstance(model, str) and bool(MODEL_ID.match(model)))
+
+
+def ensure_plans(conf: dict) -> None:
+    """Makes sure `conf` has plans and a valid active one. A project from before plans gets two: Anthropic, made from
+    its current stages and agents, and Qwen4 (every agent on the local model at high effort, same stages)."""
+    plans = conf.get("plans") if isinstance(conf.get("plans"), dict) else {}
+    plans = {k: v for k, v in plans.items() if isinstance(v, dict) and PLAN_ID.match(str(k))}
+    if not plans:
+        pipeline = copy.deepcopy(conf.get("pipeline") or [])
+        anthropic = plan_agents(conf.get("agents"), "anthropic")
+        plans = {"anthropic": {"title": "Anthropic", "provider": "anthropic", "pipeline": pipeline, "agents": anthropic},
+                 "qwen": {"title": "Qwen4 (local)", "provider": "atom", "pipeline": copy.deepcopy(pipeline),
+                          "agents": {n: {"model": QWEN_MODEL, "effort": "high"} for n in anthropic}}}
+    for plan in plans.values():
+        plan["provider"] = plan.get("provider") if plan.get("provider") in PLAN_PROVIDERS else "anthropic"
+        plan["title"] = str(plan.get("title") or "Plan")[:40]
+        plan.setdefault("pipeline", copy.deepcopy(conf.get("pipeline") or []))
+        plan.setdefault("agents", plan_agents(conf.get("agents"), plan["provider"]))
+    conf["plans"] = plans
+    if conf.get("active_plan") not in plans:
+        conf["active_plan"] = "anthropic" if "anthropic" in plans else next(iter(plans))
+
+
+def plan_provider(conf: dict) -> str:
+    plans = conf.get("plans") or {}
+    return (plans.get(conf.get("active_plan")) or {}).get("provider") or "anthropic"
 
 
 def phases(pipeline) -> list:
@@ -378,13 +433,16 @@ def _validate(new: dict) -> tuple:
         except (TypeError, ValueError):
             errors.append(f"{label} must be a whole number from {low} to {high}.")
 
+    plans_in = new.get("plans") if isinstance(new.get("plans"), dict) else {}
+    active = new.get("active_plan")
+    provider = (plans_in.get(active) or {}).get("provider") if isinstance(plans_in.get(active), dict) else "anthropic"
     clean["agents"] = {}
     for name, conf in (new.get("agents") or {}).items():
         if name not in catalog:
             errors.append(f"Unknown agent: {name}.")
             continue
         model, effort = (conf or {}).get("model"), (conf or {}).get("effort")
-        if model not in MODELS or effort not in EFFORTS:
+        if not valid_model(model, provider) or effort not in EFFORTS:
             errors.append(f"{catalog[name].get('title', name)}: pick a model and an effort level.")
         controls = _agent_controls(name, conf or {}, catalog, errors)
         clean["agents"][name] = dict({"model": model, "effort": effort}, **controls)
@@ -458,6 +516,7 @@ def _validate(new: dict) -> tuple:
             out_phase.append(stage)
         check_phase(catalog, out_phase, p, errors)
         clean["pipeline"].append(out_phase)
+    _validate_plans(new, clean, errors)
     clean["artifacts"], clean["custom_agents"] = artifacts, custom
     for issue in plan_issues(clean, catalog):
         issues.append(issue)
@@ -473,6 +532,43 @@ def _validate(new: dict) -> tuple:
     clean["notify"] = _validate_notify(new.get("notify") or {}, errors)
     clean["setup_completed"] = str(new.get("setup_completed") or "")[:40]
     return clean, errors, issues
+
+
+def _validate_plans(new: dict, clean: dict, errors: list) -> None:
+    """Keeps the project's plans (see ensure_plans). The active plan takes the pipeline and the model and effort of
+    every agent just validated above; the others are kept as saved, and are validated like any plan when they are
+    made active and saved again."""
+    raw = new.get("plans") if isinstance(new.get("plans"), dict) else {}
+    plans = {}
+    for pid, spec in raw.items():
+        if not isinstance(spec, dict) or not PLAN_ID.match(str(pid)):
+            errors.append(f"Plan id {str(pid)[:30]!r} must be lowercase letters, digits and dashes.")
+            continue
+        title, provider = str(spec.get("title") or "").strip()[:40], spec.get("provider")
+        if not title:
+            errors.append(f"Plan {pid}: give it a name.")
+        if provider not in PLAN_PROVIDERS:
+            errors.append(f"Plan {title or pid}: pick a provider.")
+            provider = "anthropic"
+        plans[pid] = {"title": title or pid, "provider": provider,
+                      "pipeline": phases(spec.get("pipeline")) if isinstance(spec.get("pipeline"), list) else [],
+                      "agents": plan_agents(spec.get("agents"), provider)}
+    if not plans:
+        errors.append("Keep at least one plan.")
+        return
+    if len(plans) > MAX_PLANS:
+        errors.append(f"At most {MAX_PLANS} plans.")
+    active = new.get("active_plan")
+    if active not in plans:
+        errors.append("Choose which plan is active.")
+        return
+    plans[active]["pipeline"] = copy.deepcopy(clean["pipeline"])
+    plans[active]["agents"] = {n: {"model": a["model"], "effort": a["effort"]} for n, a in clean["agents"].items()
+                               if a.get("model") and a.get("effort")}
+    for pid, plan in plans.items():
+        if pid != active and not plan["pipeline"]:
+            errors.append(f"Plan {plan['title']} has no stages.")
+    clean["plans"], clean["active_plan"] = plans, active
 
 
 def _validate_custom_agents(raw, errors: list) -> dict:

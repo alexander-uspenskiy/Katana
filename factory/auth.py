@@ -155,7 +155,27 @@ def check(claude: str) -> dict:
 
 # ---------------------------------------------------------------- sign-in method
 
+_plan_provider: str | None = None
+
+
+def set_plan_provider(provider: str | None) -> None:
+    """The active plan's provider: "atom" runs every call on the local Qwen model; "anthropic" uses Claude by the
+    saved subscription or API key (never Atom). None leaves the saved method alone. Set per process: the orchestrator
+    after loading the project, and the dashboard for the project it shows."""
+    global _plan_provider
+    _plan_provider = provider if provider in ("anthropic", "atom") else None
+
+
 def method() -> str:
+    saved = saved_method()
+    if _plan_provider == "atom":
+        return "atom"
+    if _plan_provider == "anthropic":
+        return saved if saved in ("subscription", "api_key") else "subscription"
+    return saved
+
+
+def saved_method() -> str:
     try:
         value = json.loads(AUTH_PATH.read_text()).get("claude")
     except (OSError, json.JSONDecodeError, AttributeError):

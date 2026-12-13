@@ -85,6 +85,7 @@ def configure(project: Path, settle: int = triggers.SETTLE_SECONDS) -> None:
     global ROOT, INPUT_DIR, RUNS_DIR, LOG_FILE, CONF, TRIGGER
     ROOT = Path(project).expanduser().resolve()
     CONF = settings.load(ROOT)
+    auth.set_plan_provider(settings.plan_provider(CONF))  # the active plan decides Claude or local Qwen for this scan
     projects.upgrade_layout(ROOT)
     INPUT_DIR, RUNS_DIR = ROOT / "input", projects.runs_dir(ROOT)
     LOG_FILE = projects.logs_dir(ROOT) / "factory.log"
@@ -308,6 +309,7 @@ def claim_new_inputs() -> list:
         repo_git = start_workspace(run_dir, workspace, run_id)
         # The plan and mode are frozen per run, so editing settings never breaks a run in flight.
         run = {"id": run_id, "source": item.key, "status": "running", "mode": CONF["mode"],
+               "plan": CONF.get("active_plan"), "provider": settings.plan_provider(CONF),
                "origin": {"trigger": TRIGGER.name, "key": item.key, "ref": item.ref},
                "pipeline": CONF["pipeline"], "artifacts": CONF.get("artifacts") or [],
                "custom_agents": CONF.get("custom_agents") or {}, "git": repo_git,

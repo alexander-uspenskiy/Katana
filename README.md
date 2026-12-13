@@ -278,6 +278,20 @@ above. With "live step-by-step status" on (the default), Katana also keeps **one
 as stages start, finish, fail or send work back: ⏳ running, ✅ done, ↩️ gate sent work back, ❌ error, ⏭ skipped, ⬜ not
 started. Nothing is sent to Telegram until both the chat id and the token are set.
 
+## Plans
+
+A **plan** is a named set of stages (the pipeline), the model and effort of every agent, and the provider that serves
+those models. Plans belong to the project (`plans` and `active_plan` in `katana.config.json`), so each project can keep
+several and switch between them in Settings → Plans.
+
+- **Anthropic** runs on Claude (alias models such as Opus and Sonnet, with effort) by your subscription or API key.
+- **Qwen4 (local)** runs every agent on the local Qwen model through Atom, at high effort.
+- The active plan decides the provider for new runs, whatever the global sign-in method is (a Claude plan never uses
+  Atom, a local plan always does). Atom's address and model are still set under Authentication.
+- **Add** copies the current plan, **edit** by changing its name, provider, stages and agents and pressing Save, and
+  **delete** removes the plan (one always stays). A project from before plans gets the two plans above, made from its
+  current stages and agents.
+
 ## Dashboard
 
 ```bash

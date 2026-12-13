@@ -338,8 +338,14 @@ def projects_view() -> dict:
             "projects": items}
 
 
+def use_plan_provider(root) -> None:
+    """Shows the auth pill, effort support and model list of the active plan's provider, as the orchestrator will use."""
+    auth.set_plan_provider(settings.plan_provider(settings.load(root)) if root and root.is_dir() else None)
+
+
 def state() -> dict:
     root = settings.home()
+    use_plan_provider(root)
     base = {"version": VERSION, "generated": datetime.now().isoformat(), "projects": projects_view(), "auth": auth.status()}
     if not root or not root.is_dir():
         return dict(base, project=None, home=str(root) if root else None)
@@ -374,6 +380,7 @@ def state() -> dict:
 
 def settings_payload() -> dict:
     root = settings.home()
+    use_plan_provider(root)
     conf = settings.load(root)
     catalog = settings.agent_catalog(conf)
     conf["trigger"] = settings.trigger(conf)
@@ -392,6 +399,7 @@ def settings_payload() -> dict:
                         "unavailable": gates.UNAVAILABLE, "security_sources": gates.SECURITY_SOURCES,
                         "gateways": settings.GATEWAYS, "default_tools": settings.DEFAULT_TOOLS,
                         "presets": settings.presets(), "notify_events": settings.NOTIFY_EVENTS,
+                        "plan_providers": settings.PLAN_PROVIDERS, "qwen_model": settings.QWEN_MODEL,
                         "telegram_token_set": bool(notify.telegram_token()),
                         "tool_pattern": settings.SAFE_TOOL.pattern,
                         "unsafe_commands": sorted(settings.UNSAFE_COMMANDS)},
