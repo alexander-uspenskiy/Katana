@@ -233,6 +233,10 @@ def usage_runs(state_dir: Path) -> list:
         if not isinstance(rec, dict) or "id" not in rec:
             continue
         live = []
+        if rec.get("status") not in ("done", "failed", "removed") and not Path(rec.get("run_dir") or "/nonexistent").is_dir():
+            # The run's folder was deleted while it was unfinished, so nothing will ever update this record: show it
+            # as removed (history and tokens stay) instead of running forever.
+            rec = dict(rec, status="removed", current=[])
         for c in rec.get("current") or []:
             log = Path(rec.get("run_dir") or "") / (c.get("log") or "")
             s = streamlog.summarize(log) if c.get("log") and log.is_file() else {"model": None, "tokens": dict.fromkeys(TOKEN_KEYS, 0)}
