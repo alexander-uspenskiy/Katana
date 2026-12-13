@@ -654,7 +654,11 @@ def _validate_budgets(b: dict, errors: list) -> dict:
 def _validate_notify(n: dict, errors: list) -> dict:
     events = n.get("events") or {}
     clean = {"macos": bool(n.get("macos")), "teams_webhook": str(n.get("teams_webhook") or "").strip()[:1000],
+             "telegram_chat_id": str(n.get("telegram_chat_id") or "").strip()[:100],
+             "telegram_steps": bool(n.get("telegram_steps", True)),
              "events": {e: bool(events.get(e)) for e in NOTIFY_EVENTS}}
+    if clean["telegram_chat_id"] and not re.fullmatch(r"-?\d{1,20}|@[A-Za-z][A-Za-z0-9_]{4,31}", clean["telegram_chat_id"]):
+        errors.append("The Telegram chat id must be a number (like 123456789 or -1001234567890) or an @channelname.")
     if clean["teams_webhook"] and not valid_webhook(clean["teams_webhook"]):
         errors.append("The Teams webhook must be an https URL on webhook.office.com, logic.azure.com or "
                       "powerplatform.com.")

@@ -22,6 +22,8 @@
   "notify": {
     "macos": true,
     "teams_webhook": "",
+    "telegram_chat_id": "",
+    "telegram_steps": true,
     "events": {"done": true, "failed": true, "blocked": true, "paused": true, "approval": true}
   },
   "custom_agents": {},

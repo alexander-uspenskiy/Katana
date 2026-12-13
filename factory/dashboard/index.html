@@ -63,6 +63,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .top-row { display: flex; align-items: center; gap: 10px 20px; flex-wrap: wrap; }
 .brand { display: flex; align-items: center; gap: 10px; margin-right: auto; min-width: 0; }
 .brand svg { flex: none; }
+.brand .ver { order: 2; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .brand b { font-size: 17px; letter-spacing: -.015em; }
 .brand .home { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40vw; }
 .proj { position: relative; min-width: 0; }
@@ -642,6 +643,7 @@ footer { max-width: 1560px; margin: 0 auto; padding: 0 24px 32px; color: var(--m
     <div class="top-row">
       <div class="brand">
         <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><polygon points="26,6 15.2,20.8 11.2,16.8" fill="var(--accent)"/><path d="M9.5 15.1L16.9 22.5M13.2 18.8L7 25" fill="none" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round"/></svg>
+        <span class="ver" id="ver" title="Katana version"></span>
         <div class="proj">
           <button class="proj-btn" id="projBtn" aria-haspopup="true" aria-expanded="false" aria-controls="projMenu" title="Switch project"><b id="projectName">Katana</b><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <div class="home" id="home"></div>
@@ -1107,6 +1109,7 @@ const loops = (run) => sum(run.loops);
 /* ---------- top bar + banners ---------- */
 function renderTop(d) {
   $("projectName").textContent = d.project || "Katana";
+  if (d.version) $("ver").textContent = "v" + d.version;
   document.title = (d.project || "Katana") + (ui.tab !== "overview" ? " · " + ui.tab[0].toUpperCase() + ui.tab.slice(1) : "");
   $("home").textContent = d.home;
   const f = d.factory || {}, svc = d.service || {};
@@ -2307,6 +2310,11 @@ function notifySection(c, s) {
     <div class="field" style="margin-top:14px"><span>Notify when a run is</span><div class="checks">${c.options.notify_events.map((e) => `<label class="check"><input type="checkbox" data-notify-event="${e}" ${(n.events || {})[e] ? "checked" : ""}> ${EVENT_TEXT[e] || e}</label>`).join("")}</div></div>
     <label class="field" style="margin-top:10px"><span>Microsoft Teams incoming webhook (optional)</span><input type="url" data-notify="teams_webhook" value="${esc(n.teams_webhook || "")}" placeholder="https://….webhook.office.com/webhookb2/…" spellcheck="false" autocomplete="off">
       <small>Only called when set. Katana posts a short card with the run, its status and the reason. Use a channel’s Incoming Webhook URL, or a Workflows “post to a channel when a webhook request is received” URL.</small></label>
+    <label class="field" style="margin-top:10px"><span>Telegram chat id (optional)</span><input type="text" data-notify="telegram_chat_id" value="${esc(n.telegram_chat_id || "")}" placeholder="123456789, -100… or @channel" spellcheck="false" autocomplete="off">
+      <small>Create a bot with @BotFather, send it a message, then use your chat id (for example from @userinfobot). Run events arrive as messages.</small></label>
+    <div class="field" style="margin-top:6px"><span>Telegram bot token ${c.options.telegram_token_set ? "(saved in the system secret store)" : "(not set)"}</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><input type="password" id="tgToken" placeholder="123456:ABC…" spellcheck="false" autocomplete="off" style="flex:1;min-width:200px"><button class="btn" data-act="tg-token-save">Save token</button>${c.options.telegram_token_set ? `<button class="btn" data-act="tg-token-delete">Remove</button>` : ""}</div></div>
+    <label class="switch" style="margin-top:10px"><input type="checkbox" data-notify="telegram_steps" ${n.telegram_steps !== false ? "checked" : ""}><span>Telegram: live step-by-step status (one message per run, edited as stages start, finish or fail)</span></label>
     <div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap"><button class="btn" data-act="notify-test">Send test notification</button><span class="muted" style="font-size:12px">Uses the values above, even before you save.</span></div>
   </div></section>`;
 }
@@ -2511,6 +2519,15 @@ async function onControlClick(t, s, c) {
   if (act === "reset-tools") { const v = Object.assign({}, s.agents[t.dataset.agent]); delete v.tools; s.agents[t.dataset.agent] = v; renderSettings(); return true; }
   if (act === "prompt") { openPrompt(t.dataset.agent); return true; }
   if (act === "notify-test") { await notifyTest(s.notify); return true; }
+  if (act === "tg-token-save" || act === "tg-token-delete") {
+    const body = act === "tg-token-save" ? { token: (document.getElementById("tgToken") || {}).value || "" } : { action: "delete" };
+    try {
+      const out = await postJson("/api/telegram-token", body);
+      toast(out.ok ? (out.set ? "Telegram token saved." : "Telegram token removed.") : (out.errors || ["Couldn’t save it."]).join(" "));
+      if (out.ok) await fetchState();
+    } catch (e) { toast("Couldn’t reach the dashboard server."); }
+    return true;
+  }
   if (act === "svc-refresh") { await refreshService(); return true; }
   if (act === "auth-refresh") { await refreshAuth(true); return true; }
   return false;
@@ -2612,7 +2629,7 @@ addWizardStep({
   id: "done", title: "Done", heading: "Ready to go",
   render: (w) => `<p>Finish to save these settings. Then drop a requirements <span class="mono">.md</span> file into <span class="mono">input/</span> to start a run.</p>
     <dl class="summary-list">${wizardSteps().filter((x) => x.summary).map((x) => `<dt>${esc(x.title)}</dt><dd>${esc(x.summary(w))}</dd>`).join("")}
-      <dt>Notifications</dt><dd>${w.draft.notify.macos ? "Desktop" : "Off"}${w.draft.notify.teams_webhook ? " and Teams" : ""} · change them in Settings → Notifications</dd></dl>`,
+      <dt>Notifications</dt><dd>${w.draft.notify.macos ? "Desktop" : "Off"}${w.draft.notify.teams_webhook ? " and Teams" : ""}${w.draft.notify.telegram_chat_id ? " and Telegram" : ""} · change them in Settings → Notifications</dd></dl>`,
 });
 const wizardSteps = () => WIZARD_STEPS.filter((x) => !x.when || x.when(ui.wiz));
 function startWizard() {

@@ -50,4 +50,5 @@ State locations: project-level in `<project>/katana.config.json` and `<project>/
 ## Conventions
 
 - Commit style is a plain imperative one-liner describing the feature, no prefixes (see `git log`).
+- Bump `VERSION` in `factory/version.py` with every committed change (patch for fixes, minor for features) and add a line to `docs/VERSIONS.md`.
 - Update the relevant README.md section when behaviour or settings change; it doubles as the spec.

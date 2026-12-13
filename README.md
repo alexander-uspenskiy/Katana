@@ -271,6 +271,13 @@ run is done, failed, blocked, paused or needs approval, with a toggle for each e
 `logic.azure.com` or `powerplatform.com`, Katana also posts a card there. Nothing is sent to Teams
 without one.
 
+**Telegram:** create a bot with @BotFather, send it a message, then enter your chat id (a number, or `@channel`) and
+the bot token under Settings → Notifications. The token is kept in the system secret store, never in
+`katana.config.json`. Run events (done, failed, blocked, paused, approval) arrive as messages, using the same toggles as
+above. With "live step-by-step status" on (the default), Katana also keeps **one silent message per run** and edits it
+as stages start, finish, fail or send work back: ⏳ running, ✅ done, ↩️ gate sent work back, ❌ error, ⏭ skipped, ⬜ not
+started. Nothing is sent to Telegram until both the chat id and the token are set.
+
 ## Dashboard
 
 ```bash

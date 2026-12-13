@@ -34,6 +34,7 @@ import service
 import settings
 import streamlog
 import triggers
+from version import VERSION
 
 HERE = Path(__file__).resolve().parent
 PAGE = HERE / "dashboard" / "index.html"
@@ -335,7 +336,7 @@ def projects_view() -> dict:
 
 def state() -> dict:
     root = settings.home()
-    base = {"generated": datetime.now().isoformat(), "projects": projects_view(), "auth": auth.status()}
+    base = {"version": VERSION, "generated": datetime.now().isoformat(), "projects": projects_view(), "auth": auth.status()}
     if not root or not root.is_dir():
         return dict(base, project=None, home=str(root) if root else None)
     conf = settings.load(root)
@@ -387,6 +388,7 @@ def settings_payload() -> dict:
                         "unavailable": gates.UNAVAILABLE, "security_sources": gates.SECURITY_SOURCES,
                         "gateways": settings.GATEWAYS, "default_tools": settings.DEFAULT_TOOLS,
                         "presets": settings.presets(), "notify_events": settings.NOTIFY_EVENTS,
+                        "telegram_token_set": bool(notify.telegram_token()),
                         "tool_pattern": settings.SAFE_TOOL.pattern,
                         "unsafe_commands": sorted(settings.UNSAFE_COMMANDS)},
             "catalog": {n: dict({k: a.get(k) for k in ("title", "role", "model", "effort", "tools", "prompt_override")},
@@ -575,13 +577,26 @@ def post_notify_test(body: dict) -> tuple:
     conf = dict(settings.load(), notify=settings._validate_notify(body.get("notify") or {}, errors))
     if errors:
         return 400, {"ok": False, "errors": errors}
-    if not conf["notify"]["macos"] and not conf["notify"]["teams_webhook"]:
-        return 400, {"ok": False, "errors": ["Turn on desktop notifications or add a Teams webhook first."]}
+    n = conf["notify"]
+    if not n["macos"] and not n["teams_webhook"] and not notify.telegram_configured(n):
+        return 400, {"ok": False, "errors": ["Turn on desktop notifications, add a Teams webhook or set up Telegram first."]}
     problems = notify.send(conf, "test", "Test notification", "Notifications from Katana work.", force=True)
     return (500 if problems else 200), {"ok": not problems, "errors": problems}
 
 
-POST_ROUTES = {"/api/settings": post_settings, "/api/validate": post_validate, "/api/approval": post_approval, "/api/service": post_service, "/api/prompt": post_prompt,
+def post_telegram_token(body: dict) -> tuple:
+    """Saves or removes the Telegram bot token in the system secret store; replies never carry it."""
+    if body.get("action") == "delete":
+        plat.secret_delete(notify.TG_SERVICE, notify.TG_ACCOUNT)
+        return 200, {"ok": True, "set": False}
+    token = str(body.get("token") or "").strip()
+    if not re.fullmatch(r"\d{5,15}:[A-Za-z0-9_-]{30,60}", token):
+        return 400, {"ok": False, "errors": ["That doesn't look like a bot token (123456:ABC…): copy it from @BotFather."]}
+    error = plat.secret_set(notify.TG_SERVICE, notify.TG_ACCOUNT, "Katana: Telegram bot", token)
+    return (400, {"ok": False, "errors": [error]}) if error else (200, {"ok": True, "set": True})
+
+
+POST_ROUTES = {"/api/telegram-token": post_telegram_token, "/api/settings": post_settings, "/api/validate": post_validate, "/api/approval": post_approval, "/api/service": post_service, "/api/prompt": post_prompt,
                "/api/notify-test": post_notify_test, "/api/projects": project_action,
                "/api/browse": lambda body: (200, choose_folder()), "/api/run": lambda body: run_now(),
                "/api/submit": submit, "/api/auth": post_auth}

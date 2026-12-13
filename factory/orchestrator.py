@@ -700,6 +700,7 @@ def run_station(claude: str, run: dict, stage: dict, alongside: list, snapshot: 
         save(run)
     log(f"{run['id']}: {stage['title']} ({stage['agent']}, {agent['model']}/{agent['effort']}, run {visit}) started"
         + (f" alongside {', '.join(alongside)}" if alongside else ""))
+    report_progress(run)
     code, stderr = call_claude(cmd, "\n".join(task), cwd, log_path, budget_watch(run))
     if stderr:
         (run_dir / "logs" / f"{stamp}.stderr").write_text(stderr)
@@ -757,6 +758,7 @@ def run_station(claude: str, run: dict, stage: dict, alongside: list, snapshot: 
             run["finished"].append(stage["id"])
         save(run)
     log(f"{run['id']}: {stage['title']} " + (f"failed: {entry['error'][:160]}" if problem else f"finished, verdict {verdict}"))
+    report_progress(run)
     return problem or "ok", verdict
 
 
@@ -818,6 +820,7 @@ def run_gate(run: dict, gate: dict) -> str:
             f"{r['label']} {gates.fmt_value(r)} {r['status']}" for r in result["results"]))
     else:
         log(f"{run['id']}: {gate['title']} failed to measure: {entry['error']}")
+    report_progress(run)
     return entry["outcome"]
 
 
@@ -1014,6 +1017,38 @@ def pause_near_limit(run: dict) -> bool:
     return True
 
 
+def progress_text(run: dict) -> str:
+    """A checklist of the run's stages for the Telegram status message: done, running, failed or not started."""
+    running = {c["stage"] for c in run.get("current", [])}
+    lines = [f"{CONF.get('project') or 'Katana'}: {run['source']}", f"Run {run['id']} · {run['status']}"]
+    for s in flat(run):
+        last = next((h for h in reversed(run["history"]) if h["stage"] == s["id"]), None)
+        if s["id"] in running:
+            mark, note = "⏳", "running"
+        elif s["id"] in run.get("skipped", []):
+            mark, note = "⏭", "skipped"
+        elif not last:
+            mark, note = "⬜", ""
+        elif last.get("outcome") != "ok":
+            mark, note = "❌", "error"
+        elif last.get("verdict") and s.get("pass") and last["verdict"] not in s["pass"]:
+            mark, note = "↩️", last["verdict"]
+        else:
+            mark, note = "✅", last.get("verdict") or ""
+        lines.append(f"{mark} {s['title']}" + (f" ({note})" if note else ""))
+    return "\n".join(lines)
+
+
+def report_progress(run: dict) -> None:
+    """Updates the run's Telegram status message (a no-op unless Telegram and step updates are set up)."""
+    try:
+        for problem in notify.telegram_progress(CONF, run, progress_text(run)):
+            log(f"{run['id']}: {problem}")
+        save(run)  # remembers the message id so a restart keeps editing the same message
+    except Exception as e:  # status updates must never stop a run
+        log(f"{run['id']}: status update failed: {e}")
+
+
 def announce(run: dict) -> None:
     """Sends a notification when a run reaches done, failed, blocked or paused (once per status)."""
     status = run["status"]
@@ -1024,6 +1059,7 @@ def announce(run: dict) -> None:
                                  "paused": "Usage limit reached; it resumes on a later scan."}.get(status, status)
     for problem in notify.send(CONF, status, run["source"], text):
         log(f"{run['id']}: {problem}")
+    report_progress(run)
 
 
 def factory_paused() -> bool:
