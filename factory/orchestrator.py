@@ -64,6 +64,7 @@ NEAR_LIMIT_PATTERN = re.compile(
     r"approaching (your |the )?(usage |rate )?limit|close to (your |the )?(usage )?limit|allowed_warning", re.I)
 NEAR_LIMIT_UTILIZATION = 0.9
 BUDGET_POLL = float(os.environ.get("KATANA_BUDGET_POLL", "5"))  # seconds between token checks during a call
+STALL_COMPACTIONS = 10  # consecutive "compacting" events with no new message = a context-compaction loop
 BUDGET_CODE = -9  # exit code call_claude reports when it stopped a call at a token cap
 HUMAN = {"approve": "approved", "rework": "rework", "reject": "rejected"}  # a person's answer at a manual gateway
 
@@ -124,11 +125,52 @@ def heartbeat(**fields) -> None:
     tmp.replace(path)
 
 
+def allowed_tools(agent: dict) -> list:
+    """The agent's tool allowlist plus, when `auto_approve_safe` is on, the read-only commands it would otherwise be
+    denied with no one to ask (which, ls, git status ...). Nothing that writes or runs code is added."""
+    tools = list(agent["tools"])
+    if CONF.get("auto_approve_safe", True):
+        tools += [t for t in settings.SAFE_COMMANDS if t not in tools]
+    return tools
+
+
+class StallGuard:
+    """Watches a call's stream-json log for a hung model: no assistant/user message for `idle` seconds, or a
+    compaction loop (STALL_COMPACTIONS "compacting" status events in a row with no message between them).
+    Thinking and status events are not progress, so a model that only reasons or re-compacts is caught."""
+
+    def __init__(self, idle: int):
+        self.idle, self.pos, self.tail = idle, 0, ""
+        self.last_progress, self.compactions = time.time(), 0
+
+    def __call__(self, log_path: Path) -> str | None:
+        try:
+            with open(log_path, "rb") as f:
+                f.seek(self.pos)
+                chunk = f.read()
+        except OSError:
+            return None
+        self.pos += len(chunk)
+        lines = (self.tail + chunk.decode("utf-8", "replace")).split("\n")
+        self.tail = lines.pop()  # a partial last line waits for the next poll
+        for line in lines:
+            if '"type":"assistant"' in line or '"type":"user"' in line:
+                self.last_progress, self.compactions = time.time(), 0
+            elif '"status":"compacting"' in line:
+                self.compactions += 1
+        if self.compactions >= STALL_COMPACTIONS:
+            return f"stalled: {self.compactions} context compactions in a row with no progress"
+        if self.idle and time.time() - self.last_progress > self.idle:
+            return f"stalled: no model message for {self.idle // 60} min"
+        return None
+
+
 def call_claude(cmd: list, prompt: str, cwd: Path, log_path: Path, watch=None) -> tuple:
     """Runs one CLI call, writing its stdout to log_path. Returns (exit code, stderr).
     `watch(log_path)` runs every few seconds while the call is in flight; if it returns a reason, the call is
-    stopped and the exit code is BUDGET_CODE."""
-    timeout = int(CONF.get("station_timeout_min", 60)) * 60
+    stopped and the exit code is BUDGET_CODE. A built-in StallGuard also stops a hung call (exit code -1)."""
+    timeout = int(CONF.get("station_timeout_min", 60)) * 60 * auth.timeout_factor()
+    stall = StallGuard(int(CONF.get("stall_timeout_min", 30)) * 60 * auth.timeout_factor())
     err_path = log_path.with_name(log_path.name + ".err")
     deadline, stop = time.time() + timeout, None
     with open(log_path, "w") as out, open(err_path, "w+") as err:
@@ -145,10 +187,13 @@ def call_claude(cmd: list, prompt: str, cwd: Path, log_path: Path, watch=None) -
                 break
             except subprocess.TimeoutExpired:
                 reason = watch(log_path) if watch else None
+                hung = stall(log_path)
                 if time.time() > deadline:
                     stop = (-1, f"timeout after {timeout}s")
                 elif reason:
                     stop = (BUDGET_CODE, reason)
+                elif hung:
+                    stop = (-1, hung)
                 if stop:
                     proc.kill()
                     proc.wait()
@@ -637,7 +682,7 @@ def run_station(claude: str, run: dict, stage: dict, alongside: list, snapshot: 
     cmd = [claude, "-p",
            "--append-system-prompt", COMMON_RULES + "\n" + agent["prompt"],
            "--model", agent["model"], *auth.effort_args(agent["effort"]),
-           "--allowedTools", ", ".join(agent["tools"]) or "Read",
+           "--allowedTools", ", ".join(allowed_tools(agent)) or "Read",
            "--permission-mode", "acceptEdits", "--permission-prompts", "none",
            "--setting-sources", SETTING_SOURCES,
            "--output-format", "stream-json", "--verbose",

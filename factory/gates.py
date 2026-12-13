@@ -51,6 +51,7 @@ SUMMARY_PATTERNS = (  # test runners' own summary lines, when no JUnit XML was w
     ("pytest", re.compile(r"=+ (.*?(?:passed|failed|error).*?) in [\d.]+s")),
     ("unittest", re.compile(r"^Ran (\d+) tests? in", re.M)),
     ("node", re.compile(r"^# tests (\d+)", re.M)),
+    ("plain", re.compile(r"^(\d+ passed(?:, \d+ (?:failed|errors?|skipped))*)\s*$", re.M)),  # "69 passed, 0 failed"
 )
 
 
@@ -202,6 +203,12 @@ def parse_summary(output: str) -> dict | None:
         skip = re.search(r"^# skipped (\d+)", output, re.M)
         return {"total": int(m.group(1)), "failed": int(fail.group(1)) if fail else 0,
                 "skipped": int(skip.group(1)) if skip else 0, "failures": []}
+    m = SUMMARY_PATTERNS[3][1].search(output)
+    if m:
+        n = {k: int(v) for v, k in re.findall(r"(\d+) (passed|failed|errors?|skipped)", m.group(1))}
+        failed = n.get("failed", 0) + n.get("error", 0) + n.get("errors", 0)
+        return {"total": n.get("passed", 0) + failed + n.get("skipped", 0), "failed": failed,
+                "skipped": n.get("skipped", 0), "failures": []}
     return None
 
 

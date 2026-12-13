@@ -1321,7 +1321,7 @@ function renderLive(d) {
     $("live").innerHTML = `<div class="empty">${icon("info", 16)}<br>No agent is working right now.<br><span class="ink2">${startHint(d)}</span>${f.tick_finished ? `<br><span class="muted">Last scan finished ${ago(f.tick_finished)}.</span>` : ""}</div>`;
     return;
   }
-  const timeoutS = (d.settings.station_timeout_min || 60) * 60;
+  const timeoutS = (d.settings.station_timeout_min || 60) * 60 * ((provider() || {}).timeout_factor || 1);
   $("live").innerHTML = `<div class="agents-live">${live.map(([r, c]) => {
     const L = c.live, info = agentInfo(c.agent);
     const startedMs = new Date(c.started).getTime();
@@ -1808,7 +1808,7 @@ function renderSettings() {
     <div class="row-fields" style="margin-top:16px">
       <label class="field"><span>Max rework loops per gate</span><input type="number" min="1" max="10" data-k="max_iterations" value="${esc(s.max_iterations)}"><small>A gate that fails more often fails the run.</small></label>
       <label class="field"><span>Max stages per run</span><input type="number" min="3" max="100" data-k="max_stations" value="${esc(s.max_stations)}"><small>Hard stop for both modes.</small></label>
-      <label class="field"><span>Stage time limit (minutes)</span><input type="number" min="5" max="240" data-k="station_timeout_min" value="${esc(s.station_timeout_min)}"><small>A stage running longer is stopped and retried.</small></label>
+      <label class="field"><span>Stage time limit (minutes)</span><input type="number" min="5" max="240" data-k="station_timeout_min" value="${esc(s.station_timeout_min)}"><small>A stage running longer is stopped and retried.${(provider() || {}).timeout_factor > 1 ? ` On ${esc(provider().title)} the limit is ${provider().timeout_factor}× this, because a local model is slower.` : ""}</small></label>
     </div>
   </div></section>
 
@@ -1825,6 +1825,7 @@ function renderSettings() {
       <label class="field"><span>Test command</span><input type="text" class="mono" data-g="test_command" value="${esc(s.gates.test_command)}" placeholder="auto: pytest, or unittest, or node --test" spellcheck="false" autocomplete="off"><small>Runs in the workspace. It must write JUnit XML to <span class="mono">{junit}</span>. Leave empty to detect.</small></label>
       <label class="field"><span>Coverage command</span><input type="text" class="mono" data-g="coverage_command" value="${esc(s.gates.coverage_command)}" placeholder="auto: coverage.py when installed" spellcheck="false" autocomplete="off"><small>Runs after the tests. It must write coverage.py JSON, an istanbul summary or lcov to <span class="mono">{coverage}</span>.</small></label>
     </div>
+    <label class="check" style="margin-top:8px"><input type="checkbox" data-k="auto_approve_safe" ${s.auto_approve_safe !== false ? "checked" : ""}> Approve read-only commands for every agent (which, ls, git status, version checks) instead of denying them</label>
     <label class="check" style="margin-top:8px"><input type="checkbox" data-k="worktrees" ${s.worktrees ? "checked" : ""}> Give each report-only stage in a parallel phase its own git worktree</label>
     <p class="sec-desc">Off by default: report-only stages just read the shared workspace while the phase’s one code-writing stage changes it. On, each of them reads a snapshot taken when the phase starts (committed code plus uncommitted changes), and Katana copies its report back.</p>
   </div></section>

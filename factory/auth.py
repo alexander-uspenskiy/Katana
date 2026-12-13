@@ -96,7 +96,11 @@ def agent_env() -> dict:
                    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
                    # The CLI assumes a 200k window for an unknown model; tell it the server's real one so
                    # auto-compact keeps each call inside a llama-server slot.
-                   CLAUDE_CODE_MAX_CONTEXT_TOKENS=str(atom_context(a["url"])))
+                   CLAUDE_CODE_MAX_CONTEXT_TOKENS=str(atom_context(a["url"])),
+                   # The CLI caps one reply at 32k tokens. A long file in one Write call, plus the thinking before it,
+                   # can pass that and arrive cut off as unparseable JSON, so allow long replies (kept well inside
+                   # the slot's window).
+                   CLAUDE_CODE_MAX_OUTPUT_TOKENS=str(min(64000, atom_context(a["url"]) // 3)))
     elif method() == "api_key":
         key = get_key("anthropic")
         if key:
@@ -215,6 +219,14 @@ def set_atom_config(url: str, model: str, api: str | None = None, adapter: bool 
     _write(dict(_read(), atom={"url": url, "model": model, "api": api,
                                "adapter": cur["adapter"] if adapter is None else bool(adapter), "tiers": clean}))
     return None
+
+
+LOCAL_TIMEOUT_FACTOR = 3   # a local model generates ~40 tokens/s, so a stage takes about three times as long
+
+
+def timeout_factor() -> int:
+    """How much longer a stage may run than the configured limit: 3 on a local Atom model, 1 on Claude."""
+    return LOCAL_TIMEOUT_FACTOR if method() == "atom" else 1
 
 
 def atom_context(url: str) -> int:

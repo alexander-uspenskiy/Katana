@@ -69,7 +69,7 @@ def describe(method: str, atom: dict, discovery: dict | None = None) -> dict:
         native = {t: t for t in TIERS}
         return {"id": method, "title": "Claude", "tiers": [{"tier": t, "role": TIER_ROLE[t], "model": native[t]} for t in TIERS],
                 "effort": {"supported": True, "via": "native", "levels": EFFORTS}, "context": None, "models": [],
-                "note": None}
+                "note": None, "timeout_factor": 1}
     disc = discovery if discovery is not None else discover_atom(atom["api"], atom["url"])
     chosen = next((m for m in disc["models"] if m["id"] == atom["model"]), None)
     tiers = [{"tier": t, "role": TIER_ROLE[t], "model": atom["tiers"].get(t) or atom["model"]} for t in TIERS]
@@ -82,4 +82,4 @@ def describe(method: str, atom: dict, discovery: dict | None = None) -> dict:
     return {"id": "atom", "title": "Atom (local model)", "tiers": tiers, "effort": effort,
             "context": (chosen or {}).get("ctx_per_slot"), "ctx_train": (chosen or {}).get("ctx_train"),
             "models": disc["models"], "discovery": {k: disc[k] for k in ("reachable", "source", "active", "error")},
-            "note": None}
+            "note": None, "timeout_factor": 3}

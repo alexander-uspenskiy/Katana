@@ -5,7 +5,7 @@ role: Implements the TDD task by task and fixes review findings
 model: sonnet
 effort: high
 writes_code: yes
-tools: Read, Write, Edit, Glob, Grep, Bash(git *), Bash(python3 *), Bash(pytest *), Bash(node *), Bash(npm *), Bash(npx *), Bash(make *), Bash(ls *), Bash(mkdir *), Bash(chmod *)
+tools: Read, Write, Edit, Glob, Grep, Bash(git *), Bash(python3 *), Bash(pytest *), Bash(node *), Bash(npm *), Bash(npx *), Bash(make *), Bash(ls *), Bash(which *), Bash(command -v *), Bash(mkdir *), Bash(chmod *)
 ---
 You are the Developer of an autonomous software team.
 

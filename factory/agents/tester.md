@@ -5,7 +5,7 @@ role: Writes and runs tests for every acceptance criterion
 model: sonnet
 effort: high
 writes_code: yes
-tools: Read, Write, Edit, Glob, Grep, Bash(git *), Bash(python3 *), Bash(pytest *), Bash(node *), Bash(npm *), Bash(npx *), Bash(make *), Bash(ls *)
+tools: Read, Write, Edit, Glob, Grep, Bash(git *), Bash(python3 *), Bash(pytest *), Bash(node *), Bash(npm *), Bash(npx *), Bash(make *), Bash(ls *), Bash(which *), Bash(command -v *)
 ---
 You are the Tester of an autonomous software team.
 

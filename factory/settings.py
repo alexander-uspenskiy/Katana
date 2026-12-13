@@ -63,6 +63,12 @@ PRESETS = {
 SAFE_TOOL = re.compile(r"^(Read|Write|Edit|MultiEdit|Glob|Grep|LS|NotebookRead|NotebookEdit|TodoWrite|WebSearch"
                        r"|WebFetch(\(domain:[a-z0-9.-]+\))?"
                        r"|Bash\([\w./-]+( [\w./=@:,+-]+)*( \*|:\*)?\))$")
+# Read-only commands approved for every agent when `auto_approve_safe` is on, so a quick `which python3` is not
+# denied for want of someone to answer. They run nothing the agent wrote and change nothing.
+SAFE_COMMANDS = ["Bash(which *)", "Bash(command -v *)", "Bash(ls *)", "Bash(pwd)", "Bash(wc *)",
+                 "Bash(git status *)", "Bash(git diff *)", "Bash(git log *)", "Bash(git show *)", "Bash(git branch *)",
+                 "Bash(python3 --version)", "Bash(python --version)", "Bash(node --version)", "Bash(npm --version)"]
+
 UNSAFE_COMMANDS = {"sudo", "su", "rm", "curl", "wget", "ssh", "scp", "sftp", "rsync", "nc", "ncat", "telnet", "eval",
                    "exec", "sh", "bash", "zsh", "fish", "env", "xargs", "osascript", "launchctl", "security", "open",
                    "cmd", "powershell", "pwsh", "wscript", "cscript", "reg", "schtasks", "cmdkey", "runas", "start",
@@ -350,6 +356,13 @@ def _validate(new: dict) -> tuple:
     except (TypeError, ValueError):
         errors.append("Scan interval must be a whole number of minutes from 1 to 1440.")
 
+    try:  # optional: minutes without a model message before a hung stage is stopped (0 = off)
+        clean["stall_timeout_min"] = int(new.get("stall_timeout_min", 30))
+        if not 0 <= clean["stall_timeout_min"] <= 240:
+            raise ValueError
+    except (TypeError, ValueError):
+        errors.append("Stall limit must be a whole number of minutes from 0 to 240.")
+
     clean["mode"] = new.get("mode")
     if clean["mode"] not in MODES:
         errors.append("Mode must be deterministic or auto.")
@@ -376,6 +389,7 @@ def _validate(new: dict) -> tuple:
         clean["agents"][name] = dict({"model": model, "effort": effort}, **controls)
 
     clean["worktrees"] = bool(new.get("worktrees"))
+    clean["auto_approve_safe"] = bool(new.get("auto_approve_safe", True))
     gi = new.get("git") or {}
     clean["git"] = {"mode": gi.get("mode") or "auto", "repo": str(gi.get("repo") or "").strip()[:500],
                     "publish": gi.get("publish") or ""}  # "" = use the user-level setting

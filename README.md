@@ -218,6 +218,17 @@ model's context window. **Effort** only has an effect through **Atom's adapter**
 which turns the CLI's `thinking` and `output_config.effort` into the model's `reasoning_effort`; llama-server's own
 Messages endpoint ignores them. With the adapter off, Katana does not send `--effort` and the effort controls say so.
 `GET /api/provider` returns the current provider description with fresh model discovery.
+**Stall guard.** Besides the stage time limit, Katana stops a call that has hung: no assistant or tool message for
+`stall_timeout_min` minutes (default 30, scaled like the stage limit, 0 = off), or 10 context-compaction events in a
+row with no message between them (a model stuck re-compacting a full context). The stage fails with `stalled: ...`
+and is retried, instead of burning the whole stage limit. Gate test output of the form `N passed, M failed` is read as a
+summary when a runner writes no JUnit XML.
+
+A local model is slower and reasons longer, so under Atom Katana makes three changes: a stage may run **3× the configured
+stage time limit** (a model at ~40 tokens/s needs it; the Settings card says so), one reply may be up to **64,000
+tokens** (`CLAUDE_CODE_MAX_OUTPUT_TOKENS`, at most a third of the slot's window; the CLI's 32k default cut a long
+`Write` call off as unparseable JSON, which lost the whole file), and Atom's adapter bounds thinking by effort level
+(see Atom's `docs/VERSIONS.md`, 0.36.2).
 
 Katana also tells the CLI the server's real window (`CLAUDE_CODE_MAX_CONTEXT_TOKENS`, read from Atom's `/slots`, 32768 by default): the CLI otherwise assumes 200k for an unknown model and would send prompts a slot cannot hold. Claude Code's own prompt is large, so a stage takes a couple of minutes on a local model; give Atom's server bigger slots (see Atom's `docs/LLM_SERVICE.md`) for long stages.
 
@@ -237,6 +248,11 @@ command. Bare `Bash`, `Bash(*)`, shells, and network or system commands such as 
 - Full auto never offers them to the Orchestrator, and their required gates are waived.
 - Settings warns when a gate depends on a disabled agent. You can't disable the Orchestrator in full auto,
   or every agent in the plan.
+- **Approve read-only commands** (on by default, `auto_approve_safe`): agents run unattended, so a command outside an
+  agent's allowlist is denied with no one to ask. With this on every agent also gets `which`, `command -v`, `ls`, `pwd`,
+  `wc`, `git status/diff/log/show/branch` and the interpreters' `--version`, nothing that writes or runs code
+  (`SAFE_COMMANDS` in [settings.py](factory/settings.py)). The developer and tester also have `which` and `command -v`
+  in their own allowlists.
 - Three presets set every agent's model and effort in one click, and you can adjust each agent afterwards:
   - **Fast:** Sonnet and Haiku at low effort.
   - **Balanced:** the shipped defaults: Opus for design and review and Sonnet for building and testing, every agent at high effort.

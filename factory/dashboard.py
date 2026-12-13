@@ -360,7 +360,7 @@ def state() -> dict:
             "factory": beat, "service": svc, "agents": agents_view(conf), "trigger": trig,
             "busy": dispatch.busy(root), "budget": budget_view(conf, runs, beat),
             "settings": {k: conf.get(k) for k in ("mode", "pipeline", "max_iterations", "max_stations",
-                                                  "station_timeout_min", "max_parallel", "worktrees", "gates",
+                                                  "station_timeout_min", "stall_timeout_min", "max_parallel", "worktrees", "auto_approve_safe", "gates",
                                                   "artifacts")},
             "artifacts": list(settings.artifact_table(conf).values()),
             "metrics": gates.METRICS,
