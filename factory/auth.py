@@ -163,7 +163,10 @@ def set_plan_provider(provider: str | None) -> None:
     saved subscription or API key (never Atom). None leaves the saved method alone. Set per process: the orchestrator
     after loading the project, and the dashboard for the project it shows."""
     global _plan_provider
-    _plan_provider = provider if provider in ("anthropic", "atom") else None
+    new = provider if provider in ("anthropic", "atom") else None
+    if new != _plan_provider:
+        _plan_provider = new
+        _status_cache["at"] = 0  # the status shown depends on the provider
 
 
 def method() -> str:

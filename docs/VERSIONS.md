@@ -3,6 +3,9 @@
 Newest first. Bump `VERSION` in [factory/version.py](../factory/version.py) with every committed change (patch for
 fixes, minor for features); the dashboard header shows it as `vX.Y.Z`.
 
+## 0.3.1
+- The dashboard's auth status follows the active plan's provider straight away after a plan switch.
+
 ## 0.3.0
 - Plans: a project keeps named plans (stages, model and effort per agent, provider). Shipped: Anthropic (Claude with
   effort) and Qwen4 (local, high effort). Add, rename, switch, edit and delete them in Settings → Plans; the active
