@@ -95,6 +95,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .nav a:hover { color: var(--ink); }
 .nav a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
 .nav .count { font-size: 11px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 0 6px; color: var(--ink-2); }
+button.pill { font: inherit; font-size: 12.5px; color: inherit; cursor: pointer; }
+button.pill:hover { background: var(--surface-2); }
 .pill {
   display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
   border: 1px solid var(--border); border-radius: 999px; background: var(--surface);
@@ -653,6 +655,7 @@ footer { max-width: 1560px; margin: 0 auto; padding: 0 24px 32px; color: var(--m
       <div class="topbits">
         <span class="pill needs-proj" id="factoryPill"><span class="dot"></span>Connecting…</span>
         <span class="pill needs-proj" id="modePill"><span class="k">Mode</span>—</span>
+        <button type="button" class="pill needs-proj" id="planPill" title="Switch, add, edit or delete plans"><span class="k">Plan</span>—</button>
         <span class="pill needs-proj" id="authPill"><span class="k">Auth</span>—</span>
         <span class="pill needs-proj" id="nextPill"><span class="k">Next scan</span>—</span>
         <button class="btn needs-proj" id="submitBtn" title="Paste a requirement; it becomes a file in input/">+ Requirement</button>
@@ -1127,6 +1130,9 @@ function renderTop(d) {
   const m = MODE_TEXT[d.settings.mode] || [d.settings.mode];
   $("modePill").innerHTML = `<span class="k">Mode</span>${esc(m[0])}`;
   $("modePill").title = m[1] || "";
+  const pl = d.plan || {};
+  $("planPill").innerHTML = `<span class="k">Plan</span>${esc(pl.title || "—")}`;
+  $("planPill").title = (pl.provider_title ? pl.provider_title + " · " : "") + "Click to switch, add, edit or delete plans (Settings → Plans).";
   const a = d.auth || {}, sub = (a.claude || {}).subscription;
   const authLabel = a.method === "atom" ? (a.ready ? "Atom · " + ((a.atom || {}).model || "local") : "Atom not reachable") : a.method === "api_key" ? (a.ready ? "Anthropic API key" : "API key needed") : sub ? cap1(sub) + " subscription" : "Not signed in";
   $("authPill").innerHTML = `${a.ready === false ? `<span class="dot serious"></span>` : ""}<span class="k">Auth</span>${esc(authLabel)}`;
@@ -2001,7 +2007,7 @@ function onSettingsInput(e) {
 }
 async function onSettingsClick(t) {
   const s = ui.draft, c = ui.cfg, act = t.dataset.act;
-  if (act === "plan-new" || act === "plan-delete") { onPlanAction(act, s, c); return true; }
+  if (act === "plan-new" || act === "plan-delete" || act === "plan-pick") { onPlanAction(act, s, c, t.dataset.id); return true; }
   if (t.dataset.agent && t.dataset.f === "effort") {
     s.agents[t.dataset.agent] = Object.assign({}, s.agents[t.dataset.agent], { effort: t.dataset.v });
     t.parentElement.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === t)));
@@ -2271,20 +2277,32 @@ function loadPlan(s, id) {
   s.pipeline = phasesOf(clone(p.pipeline || []));
   Object.entries(p.agents || {}).forEach(([n, a]) => { s.agents[n] = Object.assign({}, s.agents[n], { model: a.model, effort: a.effort }); });
 }
+function planSummary(c, s, id) {
+  const p = s.plans[id], on = id === s.active_plan;
+  const agents = on ? s.agents : p.agents || {}, pipeline = on ? s.pipeline : phasesOf(p.pipeline || []);
+  const counts = {}, efforts = new Set();
+  Object.values(agents).forEach((a) => { if (a && a.model) { counts[a.model] = (counts[a.model] || 0) + 1; efforts.add(a.effort); } });
+  const label = (m) => (c.options.models.includes(m) ? cap1(m) : m);
+  return `${flat(pipeline).length} stages · ${Object.entries(counts).map(([m, n]) => `${esc(label(m))} ×${n}`).join(" · ") || "no agents"} · ${EFFORTS.filter((e) => efforts.has(e)).join("/") || "—"} effort`;
+}
 function plansSection(c, s) {
   const plans = s.plans || {}, ids = Object.keys(plans), cur = plans[s.active_plan] || {};
   const prov = c.options.plan_providers || {};
   return `<section class="card" id="plansCard"><div class="card-h"><h2>Plans</h2><span class="sub">stages, models and effort for one provider, saved with this project</span>
-    <div class="right"><button class="btn" data-act="plan-new">+ New plan (copy of this one)</button>
-    <button class="btn" data-act="plan-delete" ${ids.length < 2 ? "disabled" : ""}>Delete this plan</button></div></div><div class="card-b">
-    <div class="row-fields">
-      <label class="field"><span>Active plan</span><select data-plan="active" aria-label="Active plan">${ids.map((id) => `<option value="${esc(id)}" ${id === s.active_plan ? "selected" : ""}>${esc(plans[id].title)} · ${esc(prov[plans[id].provider] || plans[id].provider)}</option>`).join("")}</select>
-        <small>New runs use this plan. Edit its stages and agents below, then save.</small></label>
-      <label class="field"><span>Name</span><input type="text" maxlength="40" data-plan="title" value="${esc(cur.title || "")}" spellcheck="false"></label>
-      <label class="field"><span>Provider</span><select data-plan="provider" aria-label="Plan provider">${Object.entries(prov).map(([k, v]) => `<option value="${esc(k)}" ${k === cur.provider ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>
+    <div class="right"><button class="btn" data-act="plan-new">+ New plan (copy of the active one)</button></div></div><div class="card-b">
+    <div role="list" aria-label="Plans" style="display:grid;gap:8px">${ids.map((id) => { const p = plans[id], on = id === s.active_plan; return `
+      <div role="listitem" class="preset ${on ? "on" : ""}" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;text-align:left;cursor:default">
+        <div style="flex:1 1 280px;min-width:0"><b>${on ? icon("check", 14) : ""}${esc(p.title)}</b> <span class="chip ${p.provider === "atom" ? "accent" : ""}">${esc(prov[p.provider] || p.provider)}</span>${on ? ` <span class="chip good">active</span>` : ""}
+          <div class="muted" style="font-size:12.5px;margin-top:2px">${planSummary(c, s, id)}</div></div>
+        ${on ? "" : `<button class="btn" data-act="plan-pick" data-id="${esc(id)}">Use and edit</button>`}
+        <button class="btn" data-act="plan-delete" data-id="${esc(id)}" ${ids.length < 2 ? "disabled" : ""} aria-label="Delete ${esc(p.title)}">Delete</button>
+      </div>`; }).join("")}</div>
+    <div class="row-fields" style="margin-top:14px">
+      <label class="field"><span>Active plan: name</span><input type="text" maxlength="40" data-plan="title" value="${esc(cur.title || "")}" spellcheck="false"></label>
+      <label class="field"><span>Active plan: provider</span><select data-plan="provider" aria-label="Plan provider">${Object.entries(prov).map(([k, v]) => `<option value="${esc(k)}" ${k === cur.provider ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>
         <small>${cur.provider === "atom" ? `Every agent runs on the local model (${esc(c.options.qwen_model)}) through Atom.` : "Claude, by your subscription or API key (see Authentication)."}</small></label>
     </div>
-    <p class="sec-desc">A plan is only a property of this project. Switching plans swaps the stages, models and effort you see below; nothing is saved until you press Save.</p>
+    <p class="sec-desc">New runs use the active plan. Its stages, models and effort are edited in the Agents and Plan sections below. Switching, adding, renaming and deleting plans all apply when you press Save.</p>
   </div></section>`;
 }
 function onPlanInput(t, s, e) {
@@ -2303,20 +2321,22 @@ function onPlanInput(t, s, e) {
     renderSettings();
   }
 }
-function onPlanAction(act, s, c) {
+function onPlanAction(act, s, c, id) {
   stashPlan(s);
   const ids = Object.keys(s.plans);
+  if (act === "plan-pick") { if (s.plans[id]) { loadPlan(s, id); renderSettings(); } return; }
   if (act === "plan-new") {
     if (ids.length >= 12) { toast("At most 12 plans."); return; }
     const src = s.plans[s.active_plan];
-    let n = ids.length + 1, id; do { id = "plan-" + n++; } while (s.plans[id]);
-    s.plans[id] = clone(src); s.plans[id].title = (src.title + " copy").slice(0, 40);
-    loadPlan(s, id); renderSettings(); toast("New plan added as a copy. Rename it, adjust it and save.");
+    let n = ids.length + 1, nid; do { nid = "plan-" + n++; } while (s.plans[nid]);
+    s.plans[nid] = clone(src); s.plans[nid].title = (src.title + " copy").slice(0, 40);
+    loadPlan(s, nid); renderSettings(); toast("New plan added as a copy and made active. Rename it, adjust it and save.");
   } else if (act === "plan-delete") {
-    if (ids.length < 2) return;
-    if (!confirm(`Delete the plan “${s.plans[s.active_plan].title}”? This applies when you save.`)) return;
-    delete s.plans[s.active_plan];
-    loadPlan(s, Object.keys(s.plans)[0]); renderSettings();
+    if (ids.length < 2 || !s.plans[id]) return;
+    if (!confirm(`Delete the plan “${s.plans[id].title}”? This applies when you save.`)) return;
+    delete s.plans[id];
+    if (id === s.active_plan) loadPlan(s, Object.keys(s.plans)[0]);
+    renderSettings();
   }
 }
 
@@ -2541,6 +2561,10 @@ function spySettings() {
   if (picked && picked.getBoundingClientRect().top < innerHeight) cur = picked;
   document.querySelectorAll("#setNav [data-goto]").forEach((b) => b.setAttribute("aria-current", String(!!cur && b.dataset.goto === cur.id)));
 }
+$("planPill").addEventListener("click", () => {
+  location.hash = "#settings";
+  setTimeout(() => { const el = $("set-plans"); if (el) { ui.navTarget = "set-plans"; el.scrollIntoView({ block: "start" }); } }, 200);
+});
 window.addEventListener("scroll", spySettings, { passive: true });
 window.addEventListener("resize", spySettings);
 ["wheel", "touchstart", "keydown"].forEach((k) => window.addEventListener(k, () => { ui.navTarget = null; }, { passive: true }));
