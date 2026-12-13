@@ -13,7 +13,11 @@ Input: `docs/tdd.md` and `docs/tasks.md`. If your task lists feedback files, fix
 must-fix item in them first.
 
 Work:
-1. Implement the tasks in `docs/tasks.md`, in order, as the TDD's technical design describes.
+1. Implement the tasks in `docs/tasks.md`, in order, **one at a time**, as the TDD's technical design describes.
+   After each task run its `verify` command, fix what fails, commit, tick the task, and only then start the next.
+   Do not read or rewrite more files than the current task needs, so your context stays small. If a task's `verify`
+   still fails after two honest attempts, switch to its `fallback` option (see `### Options considered` in the TDD),
+   note the switch in your output, and continue; do not keep retrying the same approach.
 2. Keep the code small and readable, and match it to the design. If you have to deviate, say why in your notes.
 3. Write a `README.md` with the exact commands to install, run and test.
 4. Run the code and any existing tests before you finish, so you know it starts and works.

@@ -3,6 +3,11 @@
 Newest first. Bump `VERSION` in [factory/version.py](../factory/version.py) with every committed change (patch for
 fixes, minor for features); the dashboard header shows it as `vX.Y.Z`.
 
+## 0.2.2
+- The Architect compares two or three options for the stack and the riskiest parts, picks one with a fallback, and
+  writes small tasks (walking skeleton first, a spike next, a `verify` command per task). The Developer builds one
+  task at a time, verifies each, and switches to the fallback after two failed attempts.
+
 ## 0.2.1
 - Local (Atom) model runs no longer loop on context compaction: replies are capped at 24k tokens, compaction starts
   at 60% of the window and thinking is capped at 8192 tokens per reply at the requested effort. Tunable with
