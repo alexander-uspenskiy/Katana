@@ -3,6 +3,10 @@
 Newest first. Bump `VERSION` in [factory/version.py](../factory/version.py) with every committed change (patch for
 fixes, minor for features); the dashboard header shows it as `vX.Y.Z`.
 
+## 0.4.1
+- The agent model is a free-form field with a dropdown of models used before (this project's plans and runs, the
+  aliases and the local model), so any model id can be typed. Replaces the fixed list that showed `Opus → qwen4…`.
+
 ## 0.4.0
 - Fix: the stall guard no longer kills a long context compaction. Progress lines of one compaction count as progress;
   only repeated compaction starts with no message between them (4) count as a loop.

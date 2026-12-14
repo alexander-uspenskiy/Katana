@@ -382,6 +382,29 @@ def state() -> dict:
             "queue": queue_view(root), "runs": runs, "events": events, "stats": aggregate(events), "log": log_tail}
 
 
+def used_models(conf: dict, root) -> list:
+    """Models to suggest in the model field: those in this project's plans, those its runs really used (as the CLI named
+    them), and the aliases and the local model. Most recently used first within each group."""
+    seen = {}
+    def add(m):
+        if isinstance(m, str) and settings.MODEL_ID.match(m):
+            seen.setdefault(m, None)
+    for plan in (conf.get("plans") or {}).values():
+        for a in (plan.get("agents") or {}).values():
+            add((a or {}).get("model"))
+    try:
+        for path in sorted(projects.runs_dir(root).glob("*/state.json"), reverse=True)[:20]:
+            for h in (read_json(path) or {}).get("history", []):
+                add(h.get("model"))
+                for m in h.get("models") or []:
+                    add(m)
+    except (OSError, AttributeError, TypeError):
+        pass
+    for m in (*settings.MODELS, settings.QWEN_MODEL):
+        add(m)
+    return list(seen)
+
+
 def settings_payload() -> dict:
     root = settings.home()
     use_plan_provider(root)
@@ -404,6 +427,7 @@ def settings_payload() -> dict:
                         "gateways": settings.GATEWAYS, "default_tools": settings.DEFAULT_TOOLS,
                         "presets": settings.presets(), "notify_events": settings.NOTIFY_EVENTS,
                         "plan_providers": settings.PLAN_PROVIDERS, "qwen_model": settings.QWEN_MODEL,
+                        "used_models": used_models(conf, root),
                         "telegram_token_set": bool(notify.telegram_token()),
                         "tool_pattern": settings.SAFE_TOOL.pattern,
                         "unsafe_commands": sorted(settings.UNSAFE_COMMANDS)},

@@ -199,8 +199,9 @@ def _thinking(value):
     return n if 0 <= n <= MAX_THINKING else None
 
 
-def valid_model(model, provider: str) -> bool:
-    return model in MODELS or (provider == "atom" and isinstance(model, str) and bool(MODEL_ID.match(model)))
+def valid_model(model, provider: str = "anthropic") -> bool:
+    """An alias (opus, sonnet ...) or any model id the provider is given (claude-opus-5-5, qwen4-35b-a3b-uncensored)."""
+    return model in MODELS or (isinstance(model, str) and bool(MODEL_ID.match(model)))
 
 
 def ensure_plans(conf: dict) -> None:

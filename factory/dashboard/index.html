@@ -1977,7 +1977,7 @@ function onSettingsInput(e) {
     if (t.value === "") delete v.thinking; else v.thinking = Number(t.value);
     s.agents[t.dataset.agent] = v;
   } else if (t.dataset.agent && t.dataset.f === "model") {
-    s.agents[t.dataset.agent] = Object.assign({}, s.agents[t.dataset.agent], { model: t.value });
+    s.agents[t.dataset.agent] = Object.assign({}, s.agents[t.dataset.agent], { model: t.value.trim() });
     markPresets();
   } else if (t.dataset.cond) {
     const parts = t.dataset.cond.split("."), n = Number(parts[2]), { p } = stageAt(parts.slice(0, 2).join("."));
@@ -2265,12 +2265,6 @@ function gitSection(c, s) {
 }
 /* ---------- plans: a named set of stages + models + effort, tied to a provider, per project ---------- */
 const planProviderOf = (s) => ((s.plans || {})[s.active_plan] || {}).provider || "anthropic";
-function modelChoices(c, s, current) {
-  const list = c.options.models.slice();
-  if (planProviderOf(s) === "atom" && !list.includes(c.options.qwen_model)) list.push(c.options.qwen_model);
-  if (current && !list.includes(current)) list.push(current);
-  return list;
-}
 function stashPlan(s) {  // the stages and agents on screen belong to the active plan
   const p = (s.plans || {})[s.active_plan]; if (!p) return;
   p.pipeline = clone(s.pipeline);
@@ -2322,9 +2316,9 @@ function onPlanInput(t, s, e) {
   if (k === "provider") {
     if (e.type !== "change") return;
     p.provider = t.value;
-    Object.keys(s.agents).forEach((n) => {  // a Claude plan can't keep a local model id
+    Object.keys(s.agents).forEach((n) => {  // a Claude plan can't keep the local model
       const m = (s.agents[n] || {}).model;
-      if (p.provider === "anthropic" && !c.options.models.includes(m)) s.agents[n] = Object.assign({}, s.agents[n], { model: (c.defaults.agents[n] || {}).model || "sonnet" });
+      if (p.provider === "anthropic" && m === c.options.qwen_model) s.agents[n] = Object.assign({}, s.agents[n], { model: (c.defaults.agents[n] || {}).model || "sonnet" });
       if (p.provider === "atom") s.agents[n] = Object.assign({}, s.agents[n], { model: c.options.qwen_model });
     });
     renderSettings();
@@ -2355,6 +2349,7 @@ function agentsSection(c, s) {
     ${planProviderOf(s) === "atom" ? `<p class="sec-desc">This plan runs on the local Qwen model, so the Claude presets don’t apply. Set the model and effort per agent below.</p>`
       : `<div id="presetBox">${presetCards(c, matchingPreset(s, c), "data-preset")}</div>
     <p class="sec-desc">A preset sets every agent’s model and effort in one click. Adjust any agent below afterwards; nothing is saved until you press Save.</p>`}
+    <datalist id="modelOptions">${(c.options.used_models || []).map((m) => `<option value="${esc(m)}"></option>`).join("")}</datalist>
     <div class="agent-eds">${Object.keys(c.catalog).map((n) => agentEditor(c, s, n)).join("")}</div>
     <p class="sec-desc">Model names are aliases for the latest model of each family. Higher effort thinks longer: better results, more of your usage.</p>
   </div></section>`;
@@ -2369,7 +2364,7 @@ function agentEditor(c, s, n) {
       <div class="t"><b>${esc(a.title)}</b>${a.custom ? ` <span class="chip accent">custom agent</span>` : ""}${on ? "" : ` <span class="chip">disabled</span>`}<div class="muted">${esc(a.role || "")}</div></div>
       <label class="switch"><input type="checkbox" data-agent="${n}" data-f="enabled" ${on ? "checked" : ""} aria-label="${esc(a.title)} enabled"><span>${on ? "Enabled" : "Disabled"}</span></label></div>
     <div class="ae-main">
-      <label class="field"><span>Model</span><select data-agent="${n}" data-f="model" aria-label="${esc(a.title)} model">${modelChoices(c, s, v.model).map((m) => `<option value="${esc(m)}" ${m === v.model ? "selected" : ""}>${c.options.models.includes(m) ? (modelLabel(m) === modelName(m) ? cap1(m) : modelLabel(m)) : esc(m)}</option>`).join("")}</select></label>
+      <label class="field"><span>Model</span><input type="text" list="modelOptions" data-agent="${n}" data-f="model" value="${esc(v.model || "")}" placeholder="alias or model id" spellcheck="false" autocomplete="off" aria-label="${esc(a.title)} model"><small>Type any model id, or pick one used before.${c.options.models.includes(v.model) && tierModel(v.model) ? ` ${esc(modelName(v.model))} runs as ${esc(tierModel(v.model))} on Atom.` : ""}</small></label>
       <div class="field"><span>Effort</span>${effortOk() ? `<div class="effort-pick" role="group" aria-label="${esc(a.title)} effort">${c.options.efforts.map((e) => `<button type="button" data-agent="${n}" data-f="effort" data-v="${e}" aria-pressed="${v.effort === e}">${e}</button>`).join("")}</div>${provider() && provider().effort.via === "adapter" ? `<small class="muted">Sent to Atom's adapter, which turns it into the local model's reasoning effort.</small>` : ""}` : `<div class="muted" style="font-size:12.5px;line-height:1.4">${esc((provider().effort || {}).note || "")} Saved as ${esc(v.effort)} for when you switch back.</div>`}</div>
       ${planProviderOf(s) === "atom" ? `<label class="field"><span>Thinking budget (tokens)</span><input type="number" min="0" max="32768" step="256" data-agent="${n}" data-f="thinking" value="${v.thinking == null ? "" : esc(v.thinking)}" placeholder="default" aria-label="${esc(a.title)} thinking budget"><small>Most of a local run’s time is spent thinking. Lower is faster; 0 turns it off.</small></label>` : ""}
       <div class="field"><span>Used in</span><div class="used">${esc(used)}</div></div>
