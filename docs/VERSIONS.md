@@ -3,6 +3,13 @@
 Newest first. Bump `VERSION` in [factory/version.py](../factory/version.py) with every committed change (patch for
 fixes, minor for features); the dashboard header shows it as `vX.Y.Z`.
 
+## 0.4.0
+- Fix: the stall guard no longer kills a long context compaction. Progress lines of one compaction count as progress;
+  only repeated compaction starts with no message between them (4) count as a loop.
+- Per-agent thinking budget on local plans (Settings → Agents), with defaults that cut reasoning time.
+- Build one task at a time (`build_per_task`: auto, on, off): one fresh-context call per task of `docs/tasks.md`,
+  then a wrap-up call. Task calls don't count against the stage limit.
+
 ## 0.3.2
 - Plans are easier to find and manage: a Plan pill in the header (click to open Settings → Plans) and a list of all
   plans with their stages, models and effort, each with Use and edit and Delete, plus New plan.

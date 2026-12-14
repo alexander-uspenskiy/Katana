@@ -40,6 +40,10 @@ MODES = ["deterministic", "auto"]
 PLAN_PROVIDERS = {"anthropic": "Anthropic (Claude)", "atom": "Qwen on Atom (local)"}
 QWEN_MODEL = "qwen4-35b-a3b-uncensored"
 MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{1,80}$")  # an Atom model id such as qwen4-35b-a3b-uncensored
+# Thinking tokens one reply may use on the local model, per agent (decode is the slow part there). 0 turns thinking off.
+QWEN_THINKING = {"orchestrator": 2048, "ba": 4096, "architect": 6144, "security": 6144, "developer": 3072,
+                 "tester": 3072, "reviewer": 6144, "general": 4096}
+MAX_THINKING = 32768
 PLAN_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,29}$")
 MAX_PLANS = 12
 # What starts a project's runs. folder-interval and folder-watch are run by the service; once and manual
@@ -164,6 +168,8 @@ def load(project: Path | None = None) -> dict:
     for name, a in (plan.get("agents") or {}).items():
         if isinstance(a, dict) and name in merged["agents"]:
             merged["agents"][name].update({k: a[k] for k in ("model", "effort") if a.get(k)})
+            if a.get("thinking") is not None:
+                merged["agents"][name]["thinking"] = a["thinking"]
     return merged
 
 
@@ -176,7 +182,21 @@ def plan_agents(agents: dict, provider: str) -> dict:
         d = base.get(name) or {"model": "sonnet", "effort": "high"}
         model = a.get("model") if valid_model(a.get("model"), provider) else d["model"]
         out[name] = {"model": model, "effort": a.get("effort") if a.get("effort") in EFFORTS else d["effort"]}
+        think = _thinking(a.get("thinking"))
+        if think is not None:
+            out[name]["thinking"] = think
     return out
+
+
+def _thinking(value):
+    """A thinking budget in tokens (0 = off), or None to use the default."""
+    if value in (None, ""):
+        return None
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if 0 <= n <= MAX_THINKING else None
 
 
 def valid_model(model, provider: str) -> bool:
@@ -193,12 +213,17 @@ def ensure_plans(conf: dict) -> None:
         anthropic = plan_agents(conf.get("agents"), "anthropic")
         plans = {"anthropic": {"title": "Anthropic", "provider": "anthropic", "pipeline": pipeline, "agents": anthropic},
                  "qwen": {"title": "Qwen4 (local)", "provider": "atom", "pipeline": copy.deepcopy(pipeline),
-                          "agents": {n: {"model": QWEN_MODEL, "effort": "high"} for n in anthropic}}}
+                          "agents": {n: {"model": QWEN_MODEL, "effort": "high", "thinking": QWEN_THINKING.get(n, 4096)}
+                                     for n in anthropic}}}
     for plan in plans.values():
         plan["provider"] = plan.get("provider") if plan.get("provider") in PLAN_PROVIDERS else "anthropic"
         plan["title"] = str(plan.get("title") or "Plan")[:40]
         plan.setdefault("pipeline", copy.deepcopy(conf.get("pipeline") or []))
         plan.setdefault("agents", plan_agents(conf.get("agents"), plan["provider"]))
+        if plan["provider"] == "atom":  # a local plan saved before thinking budgets gets the defaults
+            for n, a in plan["agents"].items():
+                if isinstance(a, dict) and "thinking" not in a:
+                    a["thinking"] = QWEN_THINKING.get(n, 4096)
     conf["plans"] = plans
     if conf.get("active_plan") not in plans:
         conf["active_plan"] = "anthropic" if "anthropic" in plans else next(iter(plans))
@@ -446,7 +471,17 @@ def _validate(new: dict) -> tuple:
             errors.append(f"{catalog[name].get('title', name)}: pick a model and an effort level.")
         controls = _agent_controls(name, conf or {}, catalog, errors)
         clean["agents"][name] = dict({"model": model, "effort": effort}, **controls)
+        raw_think = (conf or {}).get("thinking")
+        if raw_think not in (None, ""):
+            think = _thinking(raw_think)
+            if think is None:
+                errors.append(f"{catalog[name].get('title', name)}: thinking budget must be a whole number of tokens from 0 to {MAX_THINKING}.")
+            else:
+                clean["agents"][name]["thinking"] = think
 
+    clean["build_per_task"] = new.get("build_per_task", "auto")
+    if clean["build_per_task"] not in ("auto", "on", "off"):
+        errors.append("Build one task at a time must be auto, on or off.")
     clean["worktrees"] = bool(new.get("worktrees"))
     clean["auto_approve_safe"] = bool(new.get("auto_approve_safe", True))
     gi = new.get("git") or {}
@@ -563,8 +598,8 @@ def _validate_plans(new: dict, clean: dict, errors: list) -> None:
         errors.append("Choose which plan is active.")
         return
     plans[active]["pipeline"] = copy.deepcopy(clean["pipeline"])
-    plans[active]["agents"] = {n: {"model": a["model"], "effort": a["effort"]} for n, a in clean["agents"].items()
-                               if a.get("model") and a.get("effort")}
+    plans[active]["agents"] = {n: {k: a[k] for k in ("model", "effort", "thinking") if a.get(k) is not None}
+                               for n, a in clean["agents"].items() if a.get("model") and a.get("effort")}
     for pid, plan in plans.items():
         if pid != active and not plan["pipeline"]:
             errors.append(f"Plan {plan['title']} has no stages.")

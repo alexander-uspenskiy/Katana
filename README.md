@@ -278,6 +278,18 @@ above. With "live step-by-step status" on (the default), Katana also keeps **one
 as stages start, finish, fail or send work back: ⏳ running, ✅ done, ↩️ gate sent work back, ❌ error, ⏭ skipped, ⬜ not
 started. Nothing is sent to Telegram until both the chat id and the token are set.
 
+## Local model speed and stability
+
+On the local (Atom) model decode speed is the limit, so Katana avoids waste:
+
+- **Build one task at a time:** with `build_per_task` on (Auto: local model only), the Build stage runs one call per
+  task of `docs/tasks.md`, each with a fresh context, then a short wrap-up call that writes the dev notes. A run that
+  stops partway resumes at the first unticked task. A task that is still unticked after two calls fails the stage.
+- **Thinking budget:** each agent in a local plan has a thinking budget (tokens per reply, 0 = off), set in
+  Settings → Agents. Defaults: Developer and Tester 3072, BA 4096, Architect, Security and Reviewer 6144.
+- **Stall guard:** a context compaction streams its summary in many progress lines. Those count as progress, and only
+  compactions that start again and again with no message in between (4) count as a loop.
+
 ## Plans
 
 A **plan** is a named set of stages (the pipeline), the model and effort of every agent, and the provider that serves

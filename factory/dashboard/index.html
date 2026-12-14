@@ -1817,6 +1817,7 @@ function renderSettings() {
     <div class="row-fields" style="margin-top:16px">
       <label class="field"><span>Max rework loops per gate</span><input type="number" min="1" max="10" data-k="max_iterations" value="${esc(s.max_iterations)}"><small>A gate that fails more often fails the run.</small></label>
       <label class="field"><span>Max stages per run</span><input type="number" min="3" max="100" data-k="max_stations" value="${esc(s.max_stations)}"><small>Hard stop for both modes.</small></label>
+      <label class="field"><span>Build one task at a time</span><select data-k="build_per_task">${opt(["auto", "on", "off"], s.build_per_task || "auto", (v) => ({ auto: "Auto (local model only)", on: "Always", off: "Never" })[v])}</select><small>Each task of the task plan gets its own call with a fresh context. A local model’s context fills and compacts slowly, so Auto turns this on for it.</small></label>
       <label class="field"><span>Stage time limit (minutes)</span><input type="number" min="5" max="240" data-k="station_timeout_min" value="${esc(s.station_timeout_min)}"><small>A stage running longer is stopped and retried.${(provider() || {}).timeout_factor > 1 ? ` On ${esc(provider().title)} the limit is ${provider().timeout_factor}× this, because a local model is slower.` : ""}</small></label>
     </div>
   </div></section>
@@ -1971,6 +1972,10 @@ function onSettingsInput(e) {
     if (t.dataset.git === "mode" || t.dataset.git === "publish") renderSettings();
   } else if (t.dataset.g) {
     s.gates = Object.assign({}, s.gates, { [t.dataset.g]: t.type === "number" ? (t.value === "" ? "" : Number(t.value)) : t.value });
+  } else if (t.dataset.agent && t.dataset.f === "thinking") {
+    const v = Object.assign({}, s.agents[t.dataset.agent]);
+    if (t.value === "") delete v.thinking; else v.thinking = Number(t.value);
+    s.agents[t.dataset.agent] = v;
   } else if (t.dataset.agent && t.dataset.f === "model") {
     s.agents[t.dataset.agent] = Object.assign({}, s.agents[t.dataset.agent], { model: t.value });
     markPresets();
@@ -2269,13 +2274,17 @@ function modelChoices(c, s, current) {
 function stashPlan(s) {  // the stages and agents on screen belong to the active plan
   const p = (s.plans || {})[s.active_plan]; if (!p) return;
   p.pipeline = clone(s.pipeline);
-  p.agents = Object.fromEntries(Object.entries(s.agents).map(([n, a]) => [n, { model: a.model, effort: a.effort }]));
+  p.agents = Object.fromEntries(Object.entries(s.agents).map(([n, a]) => [n, Object.assign({ model: a.model, effort: a.effort }, a.thinking != null && a.thinking !== "" ? { thinking: a.thinking } : {})]));
 }
 function loadPlan(s, id) {
   s.active_plan = id;
   const p = s.plans[id];
   s.pipeline = phasesOf(clone(p.pipeline || []));
-  Object.entries(p.agents || {}).forEach(([n, a]) => { s.agents[n] = Object.assign({}, s.agents[n], { model: a.model, effort: a.effort }); });
+  Object.entries(p.agents || {}).forEach(([n, a]) => {
+    const v = Object.assign({}, s.agents[n], { model: a.model, effort: a.effort });
+    if (a.thinking != null) v.thinking = a.thinking; else delete v.thinking;  // only local plans carry a thinking budget
+    s.agents[n] = v;
+  });
 }
 function planSummary(c, s, id) {
   const p = s.plans[id], on = id === s.active_plan;
@@ -2362,6 +2371,7 @@ function agentEditor(c, s, n) {
     <div class="ae-main">
       <label class="field"><span>Model</span><select data-agent="${n}" data-f="model" aria-label="${esc(a.title)} model">${modelChoices(c, s, v.model).map((m) => `<option value="${esc(m)}" ${m === v.model ? "selected" : ""}>${c.options.models.includes(m) ? (modelLabel(m) === modelName(m) ? cap1(m) : modelLabel(m)) : esc(m)}</option>`).join("")}</select></label>
       <div class="field"><span>Effort</span>${effortOk() ? `<div class="effort-pick" role="group" aria-label="${esc(a.title)} effort">${c.options.efforts.map((e) => `<button type="button" data-agent="${n}" data-f="effort" data-v="${e}" aria-pressed="${v.effort === e}">${e}</button>`).join("")}</div>${provider() && provider().effort.via === "adapter" ? `<small class="muted">Sent to Atom's adapter, which turns it into the local model's reasoning effort.</small>` : ""}` : `<div class="muted" style="font-size:12.5px;line-height:1.4">${esc((provider().effort || {}).note || "")} Saved as ${esc(v.effort)} for when you switch back.</div>`}</div>
+      ${planProviderOf(s) === "atom" ? `<label class="field"><span>Thinking budget (tokens)</span><input type="number" min="0" max="32768" step="256" data-agent="${n}" data-f="thinking" value="${v.thinking == null ? "" : esc(v.thinking)}" placeholder="default" aria-label="${esc(a.title)} thinking budget"><small>Most of a local run’s time is spent thinking. Lower is faster; 0 turns it off.</small></label>` : ""}
       <div class="field"><span>Used in</span><div class="used">${esc(used)}</div></div>
     </div>
     <div class="ae-foot">

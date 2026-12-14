@@ -27,6 +27,7 @@ reject (the dashboard records the answer in the run's state, and the next scan c
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import os
 import re
@@ -64,7 +65,8 @@ NEAR_LIMIT_PATTERN = re.compile(
     r"approaching (your |the )?(usage |rate )?limit|close to (your |the )?(usage )?limit|allowed_warning", re.I)
 NEAR_LIMIT_UTILIZATION = 0.9
 BUDGET_POLL = float(os.environ.get("KATANA_BUDGET_POLL", "5"))  # seconds between token checks during a call
-STALL_COMPACTIONS = 10  # consecutive "compacting" events with no new message = a context-compaction loop
+STALL_COMPACTIONS = 4  # compactions started in a row with no new message between them = a compaction loop
+COMPACT_CHARS = re.compile(r'"compact_output_chars":\s*(\d+)')
 BUDGET_CODE = -9  # exit code call_claude reports when it stopped a call at a token cap
 HUMAN = {"approve": "approved", "rework": "rework", "reject": "rejected"}  # a person's answer at a manual gateway
 
@@ -146,12 +148,14 @@ def lean_args(agent: dict) -> list:
 
 class StallGuard:
     """Watches a call's stream-json log for a hung model: no assistant/user message for `idle` seconds, or a
-    compaction loop (STALL_COMPACTIONS "compacting" status events in a row with no message between them).
-    Thinking and status events are not progress, so a model that only reasons or re-compacts is caught."""
+    compaction loop (STALL_COMPACTIONS compactions started in a row with no message between them).
+    A compaction streams many "compacting" status lines while its summary is written, each with a growing
+    `compact_output_chars`: those are progress of one compaction, not new compactions, so a long summary on a slow
+    local model is never mistaken for a loop. Thinking is not progress, so a model that only reasons is caught."""
 
     def __init__(self, idle: int):
         self.idle, self.pos, self.tail = idle, 0, ""
-        self.last_progress, self.compactions = time.time(), 0
+        self.last_progress, self.compactions, self.chars = time.time(), 0, None
 
     def __call__(self, log_path: Path) -> str | None:
         try:
@@ -165,9 +169,15 @@ class StallGuard:
         self.tail = lines.pop()  # a partial last line waits for the next poll
         for line in lines:
             if '"type":"assistant"' in line or '"type":"user"' in line:
-                self.last_progress, self.compactions = time.time(), 0
+                self.last_progress, self.compactions, self.chars = time.time(), 0, None
             elif '"status":"compacting"' in line:
-                self.compactions += 1
+                m = COMPACT_CHARS.search(line)
+                chars = int(m.group(1)) if m else 0
+                if self.chars is None or chars < self.chars:  # a compaction began (the counter starts again at 0)
+                    self.compactions += 1
+                elif chars > self.chars:  # the summary is growing: the model is working
+                    self.last_progress = time.time()
+                self.chars = chars
         if self.compactions >= STALL_COMPACTIONS:
             return f"stalled: {self.compactions} context compactions in a row with no progress"
         if self.idle and time.time() - self.last_progress > self.idle:
@@ -175,7 +185,16 @@ class StallGuard:
         return None
 
 
-def call_claude(cmd: list, prompt: str, cwd: Path, log_path: Path, watch=None) -> tuple:
+def stage_env(agent: dict) -> dict:
+    """The call's environment. On the local model the agent's thinking budget (tokens per reply) caps its reasoning,
+    which is most of the generated text; on Claude the effort level alone decides."""
+    env = auth.agent_env()
+    if auth.method() == "atom" and agent.get("thinking") is not None:
+        env["MAX_THINKING_TOKENS"] = str(int(agent["thinking"]))
+    return env
+
+
+def call_claude(cmd: list, prompt: str, cwd: Path, log_path: Path, watch=None, env: dict | None = None) -> tuple:
     """Runs one CLI call, writing its stdout to log_path. Returns (exit code, stderr).
     `watch(log_path)` runs every few seconds while the call is in flight; if it returns a reason, the call is
     stopped and the exit code is BUDGET_CODE. A built-in StallGuard also stops a hung call (exit code -1)."""
@@ -185,7 +204,7 @@ def call_claude(cmd: list, prompt: str, cwd: Path, log_path: Path, watch=None) -
     deadline, stop = time.time() + timeout, None
     with open(log_path, "w") as out, open(err_path, "w+") as err:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=out, stderr=err,
-                                cwd=cwd, text=True, env=auth.agent_env())
+                                cwd=cwd, text=True, env=env or auth.agent_env())
         try:
             proc.stdin.write(prompt)
             proc.stdin.close()
@@ -565,7 +584,7 @@ def decide(claude: str, run: dict):
     docs = sorted(str(p.relative_to(workspace)) for p in (workspace / "docs").glob("*.md"))
     lines += ["", f"Documents present: {', '.join(docs)}",
               f"Required gates not yet satisfied: {', '.join(s['id'] for s in unmet) or 'none'}",
-              f"Stages used: {sum(h.get('kind') != 'gate' for h in run['history'])} of {CONF.get('max_stations', 20)}",
+              f"Stages used: {sum(h.get('kind') not in ('gate', 'task') for h in run['history'])} of {CONF.get('max_stations', 20)}",
               "", "Which stage or stages run next? Choose several only if at most one of them changes code. "
               "Answer [\"done\"] only if every required gate is satisfied."]
     schema = {"type": "object", "required": ["next", "reason"], "additionalProperties": False,
@@ -586,7 +605,7 @@ def decide(claude: str, run: dict):
     with LOCK:
         run["current"].append(cur)
         save(run)
-    code, stderr = call_claude(cmd, "\n".join(lines), workspace, log_path, budget_watch(run))
+    code, stderr = call_claude(cmd, "\n".join(lines), workspace, log_path, budget_watch(run), stage_env(router))
     with LOCK:
         run["current"] = [c for c in run["current"] if c is not cur]
     try:
@@ -654,9 +673,84 @@ def drop_snapshot(workspace: Path, path: Path) -> None:
     shutil.rmtree(path, ignore_errors=True)
 
 
+TASK_LINE = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+(T\d+)[:.)]?\s*(.*)$")
+MAX_TASK_TRIES = 2  # calls for one task before the Build stage gives up on it
+
+
+def build_tasks(workspace: Path) -> list:
+    """The tasks of docs/tasks.md as [{id, done, text, detail}]: `detail` is the indented lines under a task
+    (its verify and fallback)."""
+    try:
+        lines = (workspace / "docs" / "tasks.md").read_text().splitlines()
+    except OSError:
+        return []
+    tasks = []
+    for line in lines:
+        m = TASK_LINE.match(line)
+        if m:
+            tasks.append({"id": m.group(2), "done": m.group(1) in "xX", "text": m.group(3).strip(), "detail": []})
+        elif tasks and line.startswith((" ", "\t")) and line.strip():
+            tasks[-1]["detail"].append(line.strip())
+    return tasks
+
+
+def per_task_build(run: dict, stage: dict) -> bool:
+    """Build one task per call, each with a fresh context? Always for the local model unless switched off: its context
+    fills and compacts slowly, and a small call is easier to verify and to resume."""
+    mode = CONF.get("build_per_task", "auto")
+    if mode == "off" or not is_build(stage):
+        return False
+    if mode == "auto" and auth.method() != "atom":
+        return False
+    feedback = [g for g in failed_gates(run) if g["id"] != stage["id"]
+                and (fail_target(run, g) == stage["id"] or (run["mode"] == "auto" and is_build(stage)))]
+    return not feedback  # fixing a gate's findings is one focused call
+
+
 def run_station(claude: str, run: dict, stage: dict, alongside: list, snapshot: Path | None = None) -> tuple:
     """Runs one agent stage (in its own thread when a phase has several). Returns (outcome, verdict) with
-    outcome ok|limit|error."""
+    outcome ok|limit|error. A build stage on the local model goes through the tasks one call at a time."""
+    if not per_task_build(run, stage) or snapshot:
+        return run_station_call(claude, run, stage, alongside, snapshot)
+    workspace = RUNS_DIR / run["id"] / "workspace"
+    tries = collections.Counter()
+    while True:
+        tasks = build_tasks(workspace)
+        todo = next((t for t in tasks if not t["done"]), None)
+        if todo is None:
+            break
+        tries[todo["id"]] += 1
+        if tries[todo["id"]] > MAX_TASK_TRIES:
+            log(f"{run['id']}: {todo['id']} was not finished after {MAX_TASK_TRIES} calls")
+            handle = "error"
+            run["history"].append({"stage": stage["id"], "agent": stage["agent"], "title": f"{stage['title']} · {todo['id']}",
+                                   "kind": "task", "visit": 0, "outcome": handle, "model": None, "effort": None,
+                                   "tokens": {}, "tools": {}, "started": datetime.now().isoformat(),
+                                   "finished": datetime.now().isoformat(), "seconds": 0,
+                                   "error": f"{todo['id']} still not ticked after {MAX_TASK_TRIES} calls: {todo['text'][:200]}"})
+            save(run)
+            return "error", None
+        left = sum(not t["done"] for t in tasks)
+        note = (f"Build in small steps: this call is task {todo['id']} only ({left} task(s) left, {len(tasks) - left} done: "
+                "see `git log` and docs/tasks.md). Start with a fresh mind: read only the parts of docs/tdd.md and the code "
+                f"that this task needs.\nTask: {todo['id']}: {todo['text']}\n" + "\n".join(todo["detail"]) +
+                f"\nDo this task and nothing else: write the code and its tests, run its `verify` check, fix what fails, commit, "
+                f"and tick {todo['id']} in docs/tasks.md (`- [ ]` → `- [x]`). If `verify` still fails after two honest "
+                f"attempts, use the task's `fallback`, or say why you could not finish. Do not write docs/dev-notes.md yet.")
+        outcome, _ = run_station_call(claude, run, stage, alongside, None, task_note=note, label=todo["id"], final=False)
+        if outcome != "ok":
+            return outcome, None
+    note = ("Every task in docs/tasks.md is done. Do not build anything new. Run the full test command once, fix only what "
+            "that run breaks, make sure README.md has the exact install, run and test commands, and write your output file "
+            "summarising what was built, the decisions you took and any task you changed.")
+    return run_station_call(claude, run, stage, alongside, None, task_note=note, label="wrap-up")
+
+
+def run_station_call(claude: str, run: dict, stage: dict, alongside: list, snapshot: Path | None = None,
+                     task_note: str = "", label: str = "", final: bool = True) -> tuple:
+    """One CLI call of a stage. With `label` and final=False it is one step of a stage done in several calls (no output
+    file or verdict expected, and the stage is not finished until the last call)."""
+    title = stage["title"] + (f" · {label}" if label else "")
     catalog = catalog_for(run)
     agent = settings.effective_agent(CONF, catalog, stage["agent"])
     coder = settings.writes_code(catalog, stage)
@@ -667,7 +761,7 @@ def run_station(claude: str, run: dict, stage: dict, alongside: list, snapshot: 
     visit = run["visits"].get(stage["id"], 0) + 1
 
     task = [f"Phase {phase_of(run, stage['id']) + 1} of {len(run['pipeline'])}: {stage['title']} (run {visit}).",
-            stage["task"], f"Write your output to {stage['output']}."]
+            stage["task"]] + ([f"Write your output to {stage['output']}."] if final else [])
     if alongside:
         task.append(f"Running at the same time in this workspace: {', '.join(alongside)}. "
                     + ("You are the only one of them that may change code." if coder
@@ -687,6 +781,8 @@ def run_station(claude: str, run: dict, stage: dict, alongside: list, snapshot: 
                 and (fail_target(run, g) == stage["id"] or (run["mode"] == "auto" and is_build(stage)))]
     if feedback:
         task.append(f"Fix every finding in: {', '.join(feedback)}.")
+    if task_note:
+        task.append(task_note)
     if run.get("git"):
         task.append(f"The workspace is a clone of an existing repository, on the branch {run['git']['branch']}. Treat its code as "
                     "the codebase to extend: follow its structure and conventions, leave unrelated files alone, and keep its git history.")
@@ -700,25 +796,26 @@ def run_station(claude: str, run: dict, stage: dict, alongside: list, snapshot: 
            "--name", f"katana-{run['id']}-{stage['id']}-{visit}", *lean_args(agent)]
 
     started = time.time()
-    stamp = f"{stage['id']}-run{visit}-{datetime.now():%H%M%S}"
+    stamp = f"{stage['id']}{'-' + label.lower() if label else ''}-run{visit}-{datetime.now():%H%M%S}"
     log_path = run_dir / "logs" / f"{stamp}.jsonl"
     # The dashboard reads `current` and tails the log while the stage runs.
-    cur = {"stage": stage["id"], "agent": stage["agent"], "title": stage["title"], "visit": visit,
+    cur = {"stage": stage["id"], "agent": stage["agent"], "title": title, "visit": visit,
            "model": agent["model"], "effort": agent["effort"], "alongside": alongside,
            "worktree": bool(snapshot), "started": datetime.now().isoformat(), "log": f"logs/{log_path.name}"}
     with LOCK:
         run["current"].append(cur)
         save(run)
-    log(f"{run['id']}: {stage['title']} ({stage['agent']}, {agent['model']}/{agent['effort']}, run {visit}) started"
+    log(f"{run['id']}: {title} ({stage['agent']}, {agent['model']}/{agent['effort']}, run {visit}) started"
         + (f" alongside {', '.join(alongside)}" if alongside else ""))
     report_progress(run)
-    code, stderr = call_claude(cmd, "\n".join(task), cwd, log_path, budget_watch(run))
+    code, stderr = call_claude(cmd, "\n".join(task), cwd, log_path, budget_watch(run), stage_env(agent))
     if stderr:
         (run_dir / "logs" / f"{stamp}.stderr").write_text(stderr)
 
     summary = streamlog.summarize(log_path)
     result = summary["result"] or {}
-    entry = {"stage": stage["id"], "agent": stage["agent"], "title": stage["title"], "visit": visit,
+    entry = {"stage": stage["id"], "agent": stage["agent"], "title": title, "visit": visit,
+             **({"kind": "task"} if not final else {}),
              "model": agent["model"], "effort": agent["effort"],
              "models": sorted(result.get("modelUsage") or {}) or [m for m in [summary["model"]] if m],
              "started": datetime.fromtimestamp(started).isoformat(), "finished": datetime.now().isoformat(),
@@ -738,6 +835,8 @@ def run_station(claude: str, run: dict, stage: dict, alongside: list, snapshot: 
     verdict = None
     if problem:
         entry.update(outcome=problem, error=f"{result.get('result', '')} {stderr}".strip()[:500])
+    elif not final:  # one step of several: the output file and verdict come with the last call
+        entry.update(outcome="ok")
     elif not output.exists() or output.stat().st_mtime < started:
         problem = "error"
         entry.update(outcome="error", error=f"{stage['output']} was not written")
@@ -764,11 +863,11 @@ def run_station(claude: str, run: dict, stage: dict, alongside: list, snapshot: 
     with LOCK:
         run["current"] = [c for c in run["current"] if c is not cur]
         run["history"].append(entry)
-        if not problem:
+        if not problem and final:
             run["visits"][stage["id"]] = visit
             run["finished"].append(stage["id"])
         save(run)
-    log(f"{run['id']}: {stage['title']} " + (f"failed: {entry['error'][:160]}" if problem else f"finished, verdict {verdict}"))
+    log(f"{run['id']}: {title} " + (f"failed: {entry['error'][:160]}" if problem else f"finished, verdict {verdict}"))
     report_progress(run)
     return problem or "ok", verdict
 
@@ -1035,7 +1134,8 @@ def progress_text(run: dict) -> str:
     for s in flat(run):
         last = next((h for h in reversed(run["history"]) if h["stage"] == s["id"]), None)
         if s["id"] in running:
-            mark, note = "⏳", "running"
+            title = next((c["title"] for c in run["current"] if c["stage"] == s["id"]), "")
+            mark, note = "⏳", title.split(" · ", 1)[1] if " · " in title else "running"
         elif s["id"] in run.get("skipped", []):
             mark, note = "⏭", "skipped"
         elif not last:
@@ -1113,7 +1213,7 @@ def drive(claude: str, run: dict) -> bool:
     run["current"] = []  # anything listed here was cut off when the factory last stopped
     run.pop("reason", None)
     while run["status"] == "running":
-        used = sum(h.get("kind") != "gate" for h in run["history"])
+        used = sum(h.get("kind") not in ("gate", "task") for h in run["history"])
         if used >= int(CONF.get("max_stations", 20)):
             run["status"] = "failed"
             run["reason"] = f"stopped after {used} stages (limit {CONF.get('max_stations')})"
