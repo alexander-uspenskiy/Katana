@@ -303,10 +303,13 @@ several and switch between them in Settings → Plans.
 
 - **Anthropic** runs on Claude (alias models such as Opus and Sonnet, with effort) by your subscription or API key.
 - **Qwen4 (local)** runs every agent on the local Qwen model through Atom, at high effort.
+- **Qwen Small Tasks** (`qwen-small`) is the local plan for a small job: no separate TDD security round (the audit after
+  the build covers it), at most 4 coarse build tasks, concise task text, medium effort and thinking budgets of 2-4k
+  tokens. Use it when the requirement fits one small app; keep Qwen4 (local) for larger work.
 - The active plan decides the provider for new runs, whatever the global sign-in method is (a Claude plan never uses
   Atom, a local plan always does). Atom's address and model are still set under Authentication.
 - **Add** copies the current plan, **edit** by changing its name, provider, stages and agents and pressing Save, and
-  **delete** removes the plan (one always stays). A project from before plans gets the two plans above, made from its
+  **delete** removes the plan (one always stays). A project from before plans gets the plans above, made from its
   current stages and agents.
 
 ## Dashboard

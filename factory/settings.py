@@ -44,6 +44,60 @@ MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{1,80}$")  # an Atom model id
 QWEN_THINKING = {"orchestrator": 2048, "ba": 4096, "architect": 6144, "security": 6144, "developer": 3072,
                  "tester": 3072, "reviewer": 6144, "general": 4096}
 MAX_THINKING = 32768
+# "Qwen Small Tasks": the local model on a small, well-bounded job. Fewer and coarser build tasks, no separate TDD
+# security round, medium effort and smaller thinking budgets, concise reports.
+SMALL_PLAN_ID = "qwen-small"
+SMALL_THINKING = {"orchestrator": 1024, "ba": 2048, "architect": 4096, "security": 3072, "developer": 2048,
+                  "tester": 2048, "reviewer": 3072, "general": 2048}
+SMALL_TASKS = {
+    "tdd": "Write a SHORT business part of the TDD in docs/tdd.md from docs/00-requirements.md: goal, scope and numbered "
+           "acceptance criteria (AC-x.y), under 80 lines.",
+    "tdd-refine": "Refine docs/tdd.md: complete a concise technical design and write docs/tasks.md. This plan is for a small "
+                  "job, so these rules replace the small-task guidance in your instructions: write AT MOST 4 tasks (T1 the "
+                  "walking skeleton, then at most 3 more), each may span several files and up to about 400 lines; keep the "
+                  "design short and skip the long options analysis.",
+    "build": "Implement the tasks in docs/tasks.md as docs/tdd.md describes. Be economical: do what each task says, run its "
+             "check, commit, and do not refactor or re-read files you already know.",
+    "test": "Test every acceptance criterion in docs/tdd.md. Run the project's test command, add tests only for criteria not "
+            "yet covered, and keep the report short.",
+    "security-audit": "Audit the code for security issues and check every control promised in docs/tdd.md. Check the "
+                      "highest-risk items first, do not re-read files you already read, and keep the report short.",
+    "review": "Review the code against docs/tdd.md. Report only must-fix and should-fix items, do not re-read files you "
+              "already read, and keep the report short.",
+}
+SMALL_DROP = {"tdd-security"}  # the separate security check of the design: the audit after the build covers it
+
+
+def small_plan(conf: dict) -> dict:
+    """The Qwen Small Tasks plan, made from the project's current stages: same stages minus the design security
+    round, with shorter task text, medium effort and smaller thinking budgets on the local model."""
+    pipeline = []
+    for phase in phases(conf.get("pipeline")):
+        kept = []
+        for st in phase:
+            if st.get("id") in SMALL_DROP:
+                continue
+            st = copy.deepcopy(st)
+            if st.get("id") in SMALL_TASKS:
+                st["task"] = SMALL_TASKS[st["id"]]
+            kept.append(st)
+        if kept:
+            pipeline.append(kept)
+    names = set(conf.get("agents") or {}) | set(SMALL_THINKING)
+    return {"title": "Qwen Small Tasks", "provider": "atom", "pipeline": pipeline,
+            "agents": {n: {"model": QWEN_MODEL, "effort": "medium", "thinking": SMALL_THINKING.get(n, 2048)}
+                       for n in sorted(names)}}
+
+
+def add_small_plan(conf: dict, activate: bool = False) -> None:
+    """Adds (or refreshes) the Qwen Small Tasks plan in a settings dict; `activate` makes it the active plan."""
+    ensure_plans(conf)
+    base = dict(conf, pipeline=conf["plans"].get(conf["active_plan"], {}).get("pipeline") or conf.get("pipeline"))
+    conf["plans"][SMALL_PLAN_ID] = small_plan(base)
+    if activate:
+        conf["active_plan"] = SMALL_PLAN_ID
+
+
 PLAN_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,29}$")
 MAX_PLANS = 12
 # What starts a project's runs. folder-interval and folder-watch are run by the service; once and manual
@@ -210,7 +264,7 @@ def valid_model(model, provider: str = "anthropic") -> bool:
 
 def ensure_plans(conf: dict) -> None:
     """Makes sure `conf` has plans and a valid active one. A project from before plans gets two: Anthropic, made from
-    its current stages and agents, and Qwen4 (every agent on the local model at high effort, same stages)."""
+    its current stages and agents, Qwen4 (every agent on the local model at high effort, same stages) and Qwen Small Tasks."""
     plans = conf.get("plans") if isinstance(conf.get("plans"), dict) else {}
     plans = {k: v for k, v in plans.items() if isinstance(v, dict) and PLAN_ID.match(str(k))}
     if not plans:
@@ -219,7 +273,8 @@ def ensure_plans(conf: dict) -> None:
         plans = {"anthropic": {"title": "Anthropic", "provider": "anthropic", "pipeline": pipeline, "agents": anthropic},
                  "qwen": {"title": "Qwen4 (local)", "provider": "atom", "pipeline": copy.deepcopy(pipeline),
                           "agents": {n: {"model": QWEN_MODEL, "effort": "high", "thinking": QWEN_THINKING.get(n, 4096)}
-                                     for n in anthropic}}}
+                                     for n in anthropic}},
+                 SMALL_PLAN_ID: small_plan(conf)}
     for plan in plans.values():
         plan["provider"] = plan.get("provider") if plan.get("provider") in PLAN_PROVIDERS else "anthropic"
         plan["title"] = str(plan.get("title") or "Plan")[:40]

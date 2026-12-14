@@ -3,6 +3,11 @@
 Newest first. Bump `VERSION` in [factory/version.py](../factory/version.py) with every committed change (patch for
 fixes, minor for features); the dashboard header shows it as `vX.Y.Z`.
 
+## 0.5.0
+- New plan **Qwen Small Tasks** (`qwen-small`) for small jobs on the local model: no separate TDD security round, at most
+  4 coarse build tasks, concise task text for every stage, medium effort and smaller thinking budgets (2-4k tokens per
+  reply). New projects get it with the other plans; `settings.add_small_plan(conf, activate=True)` adds or refreshes it.
+
 ## 0.4.4
 - Sleep-proof stages: the machine is kept awake while a CLI call runs (`caffeinate` on macOS, SetThreadExecutionState on
   Windows), and any time it still slept is added back to the stage time limit and the stall timer (it used to count
