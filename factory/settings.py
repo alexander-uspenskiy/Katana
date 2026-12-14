@@ -74,10 +74,14 @@ PRESETS = {
 SAFE_TOOL = re.compile(r"^(Read|Write|Edit|MultiEdit|Glob|Grep|LS|NotebookRead|NotebookEdit|TodoWrite|WebSearch"
                        r"|WebFetch(\(domain:[a-z0-9.-]+\))?"
                        r"|Bash\([\w./-]+( [\w./=@:,+-]+)*( \*|:\*)?\))$")
-# Read-only commands approved for every agent when `auto_approve_safe` is on, so a quick `which python3` is not
-# denied for want of someone to answer. They run nothing the agent wrote and change nothing.
+# Harmless commands approved for every agent when `auto_approve_safe` is on, so a quick `which python3` is not
+# denied for want of someone to answer. They run nothing the agent wrote and change nothing by themselves (a
+# redirect to a file outside the workspace is checked and refused by the CLI on its own). The CLI allows a chain
+# (`a; b`, `a && b`, `a || b`, a pipe) only when every command in it is allowed, so the usual helpers are listed
+# here to let a chain of allowed commands through.
 SAFE_COMMANDS = ["Bash(which *)", "Bash(command -v *)", "Bash(ls *)", "Bash(pwd)", "Bash(wc *)",
-                 "Bash(head *)", "Bash(tail *)", "Bash(sed -n *)",
+                 "Bash(head *)", "Bash(tail *)", "Bash(sed -n *)", "Bash(cat *)", "Bash(grep *)",
+                 "Bash(echo *)", "Bash(printf *)", "Bash(test *)", "Bash(true)", "Bash(git --version)",
                  "Bash(git status *)", "Bash(git diff *)", "Bash(git log *)", "Bash(git show *)", "Bash(git branch *)",
                  "Bash(python3 --version)", "Bash(python --version)", "Bash(node --version)", "Bash(npm --version)"]
 

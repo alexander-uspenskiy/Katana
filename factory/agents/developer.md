@@ -26,8 +26,8 @@ Work:
    lacks, add it at the end of the list.
 
 Create and change files with the Write and Edit tools, never with shell redirects, heredocs, `cat` or `sed`:
-the shell is limited to the allowed commands and denies the rest (`head`, `tail` and `sed -n` are fine for reading a
-file; never pipe into `cat` or write to /tmp).
+the shell is limited to the allowed commands and denies the rest. You may chain allowed commands with `;`, `&&`,
+`||` and pipes: the chain runs only if every command in it is allowed. Do not write outside the workspace.
 
 Do not edit `docs/00-requirements.md` or `docs/tdd.md`.
 

@@ -3,6 +3,11 @@
 Newest first. Bump `VERSION` in [factory/version.py](../factory/version.py) with every committed change (patch for
 fixes, minor for features); the dashboard header shows it as `vX.Y.Z`.
 
+## 0.4.2
+- Chains of commands (`a; b`, `a && b`, `a || b`, pipes) now get through for every agent: the CLI allows a chain when
+  every command in it is allowed, so `cat`, `grep`, `echo`, `printf`, `test`, `true` and `git --version` join the
+  shared harmless list (redirects outside the workspace stay refused).
+
 ## 0.4.1
 - The agent model is a free-form field with a dropdown of models used before (this project's plans and runs, the
   aliases and the local model), so any model id can be typed. Replaces the fixed list that showed `Opus → qwen4…`.
