@@ -1181,11 +1181,34 @@ def pause_near_limit(run: dict) -> bool:
     return True
 
 
+def duration(seconds: float) -> str:
+    """45s, 12m, 1h05m."""
+    seconds = int(round(seconds))
+    if seconds < 60:
+        return f"{seconds}s"
+    minutes = seconds // 60
+    return f"{minutes}m" if minutes < 60 else f"{minutes // 60}h{minutes % 60:02d}m"
+
+
+def stage_seconds(run: dict, stage_id: str) -> float:
+    """Working time of a stage so far: every finished call of it (build tasks included; time the machine slept is not
+    in `seconds`) plus the call in flight."""
+    total = sum(h.get("seconds") or 0 for h in run["history"] if h["stage"] == stage_id)
+    for c in run.get("current", []):
+        if c["stage"] == stage_id:
+            total += max(0, (datetime.now() - datetime.fromisoformat(c["started"])).total_seconds())
+    return total
+
+
 def progress_text(run: dict) -> str:
-    """A checklist of the run's stages for the Telegram status message: done, running, failed or not started."""
+    """A checklist of the run's stages for the Telegram status message: done, running, failed or not started,
+    each with the time it took."""
     running = {c["stage"] for c in run.get("current", [])}
     lines = [f"{CONF.get('project') or 'Katana'}: {run['source']}", f"Run {run['id']} · {run['status']}"]
+    worked = 0.0
     for s in flat(run):
+        took = stage_seconds(run, s["id"])
+        worked += took
         last = next((h for h in reversed(run["history"]) if h["stage"] == s["id"]), None)
         if s["id"] in running:
             title = next((c["title"] for c in run["current"] if c["stage"] == s["id"]), "")
@@ -1200,7 +1223,8 @@ def progress_text(run: dict) -> str:
             mark, note = "↩️", last["verdict"]
         else:
             mark, note = "✅", last.get("verdict") or ""
-        lines.append(f"{mark} {s['title']}" + (f" ({note})" if note else ""))
+        lines.append(f"{mark} {s['title']}" + (f" ({note})" if note else "") + (f" · {duration(took)}" if took >= 1 else ""))
+    lines.insert(2, f"Working time {duration(worked)}")
     return "\n".join(lines)
 
 

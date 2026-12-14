@@ -3,6 +3,10 @@
 Newest first. Bump `VERSION` in [factory/version.py](../factory/version.py) with every committed change (patch for
 fixes, minor for features); the dashboard header shows it as `vX.Y.Z`.
 
+## 0.5.1
+- The Telegram status message shows how long each stage took (build tasks added together, the running stage live as of the
+  last update, sleep excluded) and the run's total working time.
+
 ## 0.5.0
 - New plan **Qwen Small Tasks** (`qwen-small`) for small jobs on the local model: no separate TDD security round, at most
   4 coarse build tasks, concise task text for every stage, medium effort and smaller thinking budgets (2-4k tokens per

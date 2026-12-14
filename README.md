@@ -281,7 +281,8 @@ the bot token under Settings → Notifications. The token is kept in the system 
 `katana.config.json`. Run events (done, failed, blocked, paused, approval) arrive as messages, using the same toggles as
 above. With "live step-by-step status" on (the default), Katana also keeps **one silent message per run** and edits it
 as stages start, finish, fail or send work back: ⏳ running, ✅ done, ↩️ gate sent work back, ❌ error, ⏭ skipped, ⬜ not
-started. Nothing is sent to Telegram until both the chat id and the token are set.
+started. Each stage shows how long it took (a build's tasks added together; the running stage as of the last update;
+time the machine slept excluded) and the header shows the run's total working time. Nothing is sent to Telegram until both the chat id and the token are set.
 
 ## Local model speed and stability
 
