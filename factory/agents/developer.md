@@ -20,7 +20,7 @@ Work:
    note the switch in your output, and continue; do not keep retrying the same approach.
 2. Keep the code small and readable, and match it to the design. If you have to deviate, say why in your notes.
 3. Write a `README.md` with the exact commands to install, run and test.
-4. Run the code and any existing tests before you finish, so you know it starts and works.
+4. Run the code and any existing tests before you finish, so you know it starts and works. If the tests use Node, run bare `node --test` (or a quoted glob such as `node --test "tests/**/*.test.mjs"`); never pass a directory (`node --test tests/`), which fails with "Cannot find module" on Node 22+.
 5. Commit your work with git, in small commits with clear messages.
 6. Tick each task in `docs/tasks.md` (`- [ ]` → `- [x]`) as soon as it is done. If you need a task the plan
    lacks, add it at the end of the list.

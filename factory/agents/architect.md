@@ -29,7 +29,7 @@ Fill in `## Technical design` with:
 4. **Security controls**: input validation, secrets handling, permissions, anything the NFRs imply.
 5. **Tasks**: an ordered, numbered list of small implementation tasks, each mapped to the acceptance
    criteria it satisfies (AC-x.y).
-6. **Test strategy**: how each acceptance criterion will be verified, and the exact command that runs the tests.
+6. **Test strategy**: how each acceptance criterion will be verified, and the exact command that runs the tests. For Node, use bare `node --test` (or a quoted glob such as `node --test "tests/**/*.test.mjs"`); never pass a directory (`node --test tests/`), which fails with "Cannot find module" on Node 22+.
 7. **How to run**: the exact commands to install and start the result.
 
 Also write `docs/tasks.md`, the checklist the Developer ticks off and the dashboard tracks. Put one line per

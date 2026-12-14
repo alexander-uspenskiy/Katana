@@ -3,6 +3,10 @@
 Newest first. Bump `VERSION` in [factory/version.py](../factory/version.py) with every committed change (patch for
 fixes, minor for features); the dashboard header shows it as `vX.Y.Z`.
 
+## 0.4.3
+- Architect and Developer prompts: Node tests run as bare `node --test` or a quoted glob, never `node --test tests/`, which
+  fails with "Cannot find module" on Node 22+.
+
 ## 0.4.2
 - Chains of commands (`a; b`, `a && b`, `a || b`, pipes) now get through for every agent: the CLI allows a chain when
   every command in it is allowed, so `cat`, `grep`, `echo`, `printf`, `test`, `true` and `git --version` join the
