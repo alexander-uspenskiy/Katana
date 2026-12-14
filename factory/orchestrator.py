@@ -67,6 +67,11 @@ NEAR_LIMIT_UTILIZATION = 0.9
 BUDGET_POLL = float(os.environ.get("KATANA_BUDGET_POLL", "5"))  # seconds between token checks during a call
 STALL_COMPACTIONS = 4  # compactions started in a row with no new message between them = a compaction loop
 COMPACT_CHARS = re.compile(r'"compact_output_chars":\s*(\d+)')
+SLEEP_GAP = 30  # seconds: a poll that took this much longer than BUDGET_POLL means the machine was asleep
+TRANSIENT_RETRIES = int(os.environ.get("KATANA_TRANSIENT_RETRIES", "5"))  # connection drops retried per run, not counted as attempts
+TRANSIENT_PATTERN = re.compile(
+    r"ECONNREFUSED|ECONNRESET|ETIMEDOUT|EPIPE|socket hang up|unable to connect|connection (error|refused|reset|closed)|"
+    r"fetch failed|network (error|is unreachable)|\bapi error: (5\d\d|unknown)", re.I)
 BUDGET_CODE = -9  # exit code call_claude reports when it stopped a call at a token cap
 HUMAN = {"approve": "approved", "rework": "rework", "reject": "rejected"}  # a person's answer at a manual gateway
 
@@ -157,6 +162,10 @@ class StallGuard:
         self.idle, self.pos, self.tail = idle, 0, ""
         self.last_progress, self.compactions, self.chars = time.time(), 0, None
 
+    def shift(self, seconds: float) -> None:
+        """The machine slept this long: that time was not the model's silence."""
+        self.last_progress += seconds
+
     def __call__(self, log_path: Path) -> str | None:
         try:
             with open(log_path, "rb") as f:
@@ -194,15 +203,20 @@ def stage_env(agent: dict) -> dict:
     return env
 
 
-def call_claude(cmd: list, prompt: str, cwd: Path, log_path: Path, watch=None, env: dict | None = None) -> tuple:
+def call_claude(cmd: list, prompt: str, cwd: Path, log_path: Path, watch=None, env: dict | None = None,
+                info: dict | None = None) -> tuple:
     """Runs one CLI call, writing its stdout to log_path. Returns (exit code, stderr).
     `watch(log_path)` runs every few seconds while the call is in flight; if it returns a reason, the call is
-    stopped and the exit code is BUDGET_CODE. A built-in StallGuard also stops a hung call (exit code -1)."""
+    stopped and the exit code is BUDGET_CODE. A built-in StallGuard also stops a hung call (exit code -1).
+    The machine is kept awake during the call, and time it spent asleep is added back to the stage limit and the
+    stall timer. `info["slept"]` reports the seconds lost to sleep."""
+    info = info if info is not None else {}
+    info["slept"] = 0
     timeout = int(CONF.get("station_timeout_min", 60)) * 60 * auth.timeout_factor()
     stall = StallGuard(int(CONF.get("stall_timeout_min", 30)) * 60 * auth.timeout_factor())
     err_path = log_path.with_name(log_path.name + ".err")
-    deadline, stop = time.time() + timeout, None
-    with open(log_path, "w") as out, open(err_path, "w+") as err:
+    deadline, stop, tick = time.time() + timeout, None, time.time()
+    with plat.keep_awake(), open(log_path, "w") as out, open(err_path, "w+") as err:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=out, stderr=err,
                                 cwd=cwd, text=True, env=env or auth.agent_env())
         try:
@@ -215,6 +229,13 @@ def call_claude(cmd: list, prompt: str, cwd: Path, log_path: Path, watch=None, e
                 proc.wait(timeout=BUDGET_POLL)
                 break
             except subprocess.TimeoutExpired:
+                now = time.time()
+                gap = now - tick - BUDGET_POLL
+                tick = now
+                if gap > SLEEP_GAP:  # the machine slept: that time counts for neither the stage limit nor the stall timer
+                    deadline += gap
+                    stall.shift(gap)
+                    info["slept"] += round(gap)
                 reason = watch(log_path) if watch else None
                 hung = stall(log_path)
                 if time.time() > deadline:
@@ -240,6 +261,24 @@ def failure(code: int, result: dict, stderr: str) -> str | None:
     if code == 0 and result and not result.get("is_error"):
         return None
     return "limit" if LIMIT_PATTERN.search(f"{result.get('result', '')} {stderr}") else "error"
+
+
+def transient(code: int, result: dict, stderr: str, log_path: Path, slept: int) -> bool:
+    """Did the call fail because the model connection dropped (machine slept, server restarted) rather than
+    because of the work? Worth retrying without counting an attempt."""
+    text = f"{result.get('result', '')} {stderr}"
+    if TRANSIENT_PATTERN.search(text):
+        return True
+    if code == -1 and slept:  # killed (stall or timeout) after the machine had slept in the call
+        return True
+    try:  # killed while the CLI was still retrying the API: the last stream events are api_retry, no message after them
+        with open(log_path, "rb") as f:
+            f.seek(max(0, log_path.stat().st_size - 6000))
+            tail = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return False
+    last = next((l for l in reversed(tail) if '"type":"assistant"' in l or '"type":"user"' in l or '"api_retry"' in l), "")
+    return code == -1 and '"api_retry"' in last
 
 
 # ---------------------------------------------------------------- runs
@@ -808,7 +847,8 @@ def run_station_call(claude: str, run: dict, stage: dict, alongside: list, snaps
     log(f"{run['id']}: {title} ({stage['agent']}, {agent['model']}/{agent['effort']}, run {visit}) started"
         + (f" alongside {', '.join(alongside)}" if alongside else ""))
     report_progress(run)
-    code, stderr = call_claude(cmd, "\n".join(task), cwd, log_path, budget_watch(run), stage_env(agent))
+    info: dict = {}
+    code, stderr = call_claude(cmd, "\n".join(task), cwd, log_path, budget_watch(run), stage_env(agent), info)
     if stderr:
         (run_dir / "logs" / f"{stamp}.stderr").write_text(stderr)
 
@@ -819,7 +859,7 @@ def run_station_call(claude: str, run: dict, stage: dict, alongside: list, snaps
              "model": agent["model"], "effort": agent["effort"],
              "models": sorted(result.get("modelUsage") or {}) or [m for m in [summary["model"]] if m],
              "started": datetime.fromtimestamp(started).isoformat(), "finished": datetime.now().isoformat(),
-             "seconds": round(time.time() - started),
+             "seconds": round(time.time() - started - info.get("slept", 0)),
              "api_seconds": round((result.get("duration_api_ms") or 0) / 1000),
              "turns": result.get("num_turns"), "tokens": summary["tokens"],
              "cost_usd": result.get("total_cost_usd"), "tools": summary["tools"],
@@ -835,6 +875,11 @@ def run_station_call(claude: str, run: dict, stage: dict, alongside: list, snaps
     verdict = None
     if problem:
         entry.update(outcome=problem, error=f"{result.get('result', '')} {stderr}".strip()[:500])
+        if problem == "error" and transient(code, result, stderr, log_path, info.get("slept", 0)):
+            problem = "transient"
+            entry["transient"] = True
+        if info.get("slept"):
+            entry["slept_seconds"] = info["slept"]
     elif not final:  # one step of several: the output file and verdict come with the last call
         entry.update(outcome="ok")
     elif not output.exists() or output.stat().st_mtime < started:
@@ -959,6 +1004,14 @@ def run_batch(claude: str, run: dict, batch: list) -> str | None:
         bad = [s for s, (outcome, _) in zip(agents, outcomes) if outcome != "ok"]
         if any(o == "budget" for o, _ in outcomes):
             return "budget"
+        if bad and not any(o in ("limit", "error") for o, _ in outcomes) and run.get("transient", 0) < TRANSIENT_RETRIES:
+            run["transient"] = run.get("transient", 0) + 1  # only connection drops: wait, then rerun what is not finished
+            wait = min(30 * run["transient"], 180)
+            log(f"{run['id']}: model connection dropped in {', '.join(s['title'] for s in bad)}; retry "
+                f"{run['transient']}/{TRANSIENT_RETRIES} in {wait}s (not counted as an attempt)")
+            save(run)
+            time.sleep(wait)
+            return run_batch(claude, run, [s for s in batch if s["id"] not in run["finished"]])
         if bad:
             problem = "limit" if any(o == "limit" for o, _ in outcomes) else "error"
             errors = "; ".join(next(h.get("error", "") for h in reversed(run["history"]) if h["stage"] == s["id"])
@@ -970,6 +1023,7 @@ def run_batch(claude: str, run: dict, batch: list) -> str | None:
             handle_problem(run, "error", g["title"], run["history"][-1].get("error", ""))
             return "error"
     run["attempts"] = 0
+    run["transient"] = 0
     return None
 
 def hand_back(run: dict) -> None:

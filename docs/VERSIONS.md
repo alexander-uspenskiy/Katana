@@ -3,6 +3,15 @@
 Newest first. Bump `VERSION` in [factory/version.py](../factory/version.py) with every committed change (patch for
 fixes, minor for features); the dashboard header shows it as `vX.Y.Z`.
 
+## 0.4.4
+- Sleep-proof stages: the machine is kept awake while a CLI call runs (`caffeinate` on macOS, SetThreadExecutionState on
+  Windows), and any time it still slept is added back to the stage time limit and the stall timer (it used to count
+  against both, killing stages after a laptop sleep).
+- Dropped model connections are retried without using an attempt: a call that dies on a connection error, or is stopped
+  while the CLI was still retrying the API or after the machine slept, waits (30 s, 60 s, ... up to 3 min) and reruns the
+  unfinished stages, up to `KATANA_TRANSIENT_RETRIES` (default 5) times per run. History entries get `transient: true`
+  and `slept_seconds`; `seconds` no longer includes sleep.
+
 ## 0.4.3
 - Architect and Developer prompts: Node tests run as bare `node --test` or a quoted glob, never `node --test tests/`, which
   fails with "Cannot find module" on Node 22+.

@@ -223,6 +223,11 @@ Messages endpoint ignores them. With the adapter off, Katana does not send `--ef
 row with no message between them (a model stuck re-compacting a full context). The stage fails with `stalled: ...`
 and is retried, instead of burning the whole stage limit. Gate test output of the form `N passed, M failed` is read as a
 summary when a runner writes no JUnit XML.
+**Sleep and dropped connections.** While a call runs, Katana holds a sleep assertion (`caffeinate` / SetThreadExecutionState),
+and time the machine slept anyway is not counted against the stage limit or the stall guard. A call that fails on a
+connection error, or is stopped while the CLI was still retrying the API or after a sleep, is retried after a short wait
+without using an attempt (at most `KATANA_TRANSIENT_RETRIES`, default 5, per run); real failures still count toward
+`KATANA_MAX_ATTEMPTS`.
 
 A local model is slower and reasons longer, so under Atom Katana makes three changes: a stage may run **3× the configured
 stage time limit** (a model at ~40 tokens/s needs it; the Settings card says so), one reply may be up to **64,000

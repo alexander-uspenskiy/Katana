@@ -24,6 +24,50 @@ if IS_WIN:
 else:
     import fcntl
 
+_awake_lock = __import__("threading").Lock()
+_awake = {"n": 0, "proc": None, "stop": None}
+
+
+class keep_awake:
+    """Context manager: while any is open the machine does not idle-sleep (macOS caffeinate, Windows
+    SetThreadExecutionState from a helper thread). Counted, so parallel stages share one assertion. Best effort:
+    it cannot stop a closed lid or a manual sleep, which call_claude handles by discounting the gap."""
+
+    def __enter__(self):
+        with _awake_lock:
+            _awake["n"] += 1
+            if _awake["n"] == 1:
+                try:
+                    if IS_MAC:
+                        _awake["proc"] = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())],
+                                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    elif IS_WIN:
+                        import ctypes
+                        import threading
+                        stop = threading.Event()
+
+                        def hold():
+                            ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)  # CONTINUOUS | SYSTEM_REQUIRED
+                            stop.wait()
+                            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
+                        threading.Thread(target=hold, daemon=True).start()
+                        _awake["stop"] = stop
+                except (OSError, ImportError, AttributeError):
+                    pass
+        return self
+
+    def __exit__(self, *exc):
+        with _awake_lock:
+            _awake["n"] -= 1
+            if _awake["n"] == 0:
+                if _awake["proc"]:
+                    _awake["proc"].terminate()
+                    _awake["proc"] = None
+                if _awake["stop"]:
+                    _awake["stop"].set()
+                    _awake["stop"] = None
+
+
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # keeps PowerShell and schtasks from flashing a console
 
 
