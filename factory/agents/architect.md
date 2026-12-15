@@ -36,6 +36,12 @@ Also write `docs/tasks.md`, the checklist the Developer ticks off and the dashbo
 task, in order: `- [ ] T1: <task> (AC-1.1, AC-1.2)`. Keep that exact line format; put the details on indented
 lines below it that do not start with `- [ ]`.
 
+**Mark dependencies.** Katana can build independent tasks at the same time, each in its own git worktree. Add an
+indented `  - depends: T1, T2` line under a task that needs only those tasks done first (`  - depends: none` for one that
+needs nothing). A task without a `depends` line waits for every task before it, so leave the line off when unsure. Tasks
+that depend on the same earlier tasks run side by side, so give them separate files: two tasks that edit the same file
+should depend on each other, because a merge conflict costs a redo.
+
 **Write small tasks.** The Developer works with a limited context window and loses ground on big steps, so:
 - Each task changes one module or one behaviour (about 150 lines of code or less, one or two files) and can be built
   and checked in a few minutes.

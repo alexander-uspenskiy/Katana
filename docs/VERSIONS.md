@@ -3,6 +3,13 @@
 Newest first. Bump `VERSION` in [factory/version.py](../factory/version.py) with every committed change (patch for
 fixes, minor for features); the dashboard header shows it as `vX.Y.Z`.
 
+## 0.7.0
+- Parallel build tasks (`build_parallel`, default off): independent tasks of `docs/tasks.md`, marked by the Architect with
+  an indented `- depends: T1, T2` line, are built at the same time (up to `max_parallel`), each in its own git worktree
+  and branch of the run workspace. Katana merges the branches in task order and ticks the tasks; a merge conflict sends
+  that one task to a single focused redo on the merged tree. Tasks without a `depends` line stay sequential.
+- `factory/tools/check_parallel_build.py` exercises the merge, conflict-redo and failure paths with a scripted agent.
+
 ## 0.6.0
 - Quality gates are language independent: the test command is detected for Python, Node, Go, Rust, Java (maven, gradle),
   .NET, Ruby, PHP, Elixir, Swift, `scripts/test` and Makefile projects; results are read from JUnit XML (written or

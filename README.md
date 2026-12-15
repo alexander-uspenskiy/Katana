@@ -308,6 +308,17 @@ On the local (Atom) model decode speed is the limit, so Katana avoids waste:
 - **Build one task at a time:** with `build_per_task` on (Auto: local model only), the Build stage runs one call per
   task of `docs/tasks.md`, each with a fresh context, then a short wrap-up call that writes the dev notes. A run that
   stops partway resumes at the first unticked task. A task that is still unticked after two calls fails the stage.
+- **Parallel build tasks:** with `build_parallel` on (default off; Settings → "Build independent tasks of the task plan in
+  parallel") and `build_per_task` active, the Build stage runs up to `max_parallel` tasks at once. The Architect marks
+  dependencies in `docs/tasks.md` with an indented `- depends: T1, T2` line (`- depends: none` for no dependency); a task
+  without the line waits for every task before it, so old plans stay sequential. Each running task gets its own git
+  worktree and branch (`katana-task/<id>`) of the workspace, started from the merged tree. When a task finishes, Katana
+  merges its branch into the workspace branch (in task order when several finish together), ticks the task in
+  `docs/tasks.md` itself (agents are told not to edit it) and starts the tasks that were waiting. A merge conflict is
+  undone and that one task gets a single focused redo on the merged tree; it is never overwritten silently. A failed
+  task lets the running ones finish and merge, then ends the stage; a resumed run discards unmerged task worktrees and
+  redoes those tasks. The wrap-up call and one code-writing stage per phase are unchanged. Proof with a scripted agent:
+  `python3 factory/tools/check_parallel_build.py`.
 - **Thinking budget:** each agent in a local plan has a thinking budget (tokens per reply, 0 = off), set in
   Settings → Agents. Defaults: Developer and Tester 3072, BA 4096, Architect, Security and Reviewer 6144.
 - **Stall guard:** a context compaction streams its summary in many progress lines. Those count as progress, and only

@@ -735,12 +735,14 @@ def drop_snapshot(workspace: Path, path: Path) -> None:
 
 
 TASK_LINE = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+(T\d+)[:.)]?\s*(.*)$")
+DEPENDS_LINE = re.compile(r"^[-*]\s*depends(?:\s+on)?\s*:\s*(.*)$", re.I)
 MAX_TASK_TRIES = 2  # calls for one task before the Build stage gives up on it
 
 
 def build_tasks(workspace: Path) -> list:
     """The tasks of docs/tasks.md as [{id, done, text, detail}]: `detail` is the indented lines under a task
-    (its verify and fallback)."""
+    (its verify and fallback) and `deps` the ids of an indented `- depends: T1, T2` line (`- depends: none` is an empty
+    list), or None when the task has no such line: it then waits for every task before it, so old plans stay sequential."""
     try:
         lines = (workspace / "docs" / "tasks.md").read_text().splitlines()
     except OSError:
@@ -749,9 +751,14 @@ def build_tasks(workspace: Path) -> list:
     for line in lines:
         m = TASK_LINE.match(line)
         if m:
-            tasks.append({"id": m.group(2), "done": m.group(1) in "xX", "text": m.group(3).strip(), "detail": []})
+            tasks.append({"id": m.group(2), "done": m.group(1) in "xX", "text": m.group(3).strip(), "detail": [],
+                          "deps": None})
         elif tasks and line.startswith((" ", "\t")) and line.strip():
-            tasks[-1]["detail"].append(line.strip())
+            d = DEPENDS_LINE.match(line.strip())
+            if d:
+                tasks[-1]["deps"] = [x.upper() for x in re.findall(r"T\d+", d.group(1), re.I)]
+            else:
+                tasks[-1]["detail"].append(line.strip())
     return tasks
 
 
@@ -774,6 +781,8 @@ def run_station(claude: str, run: dict, stage: dict, alongside: list, snapshot: 
     if not per_task_build(run, stage) or snapshot:
         return run_station_call(claude, run, stage, alongside, snapshot)
     workspace = RUNS_DIR / run["id"] / "workspace"
+    if parallel_width(run, stage) > 1 and any(t["deps"] is not None for t in build_tasks(workspace)):
+        return run_parallel_build(claude, run, stage, alongside)
     tries = collections.Counter()
     while True:
         tasks = build_tasks(workspace)
@@ -801,10 +810,222 @@ def run_station(claude: str, run: dict, stage: dict, alongside: list, snapshot: 
         outcome, _ = run_station_call(claude, run, stage, alongside, None, task_note=note, label=todo["id"], final=False)
         if outcome != "ok":
             return outcome, None
+    return wrap_up_call(claude, run, stage, alongside)
+
+
+def wrap_up_call(claude: str, run: dict, stage: dict, alongside: list) -> tuple:
     note = ("Every task in docs/tasks.md is done. Do not build anything new. Run the full test command once, fix only what "
             "that run breaks, make sure README.md has the exact install, run and test commands, and write your output file "
             "summarising what was built, the decisions you took and any task you changed.")
     return run_station_call(claude, run, stage, alongside, None, task_note=note, label="wrap-up")
+
+
+# ------------------------------------------------------ parallel build tasks
+# Independent tasks (`- depends:` in docs/tasks.md) are built at the same time, each in its own git worktree on its own
+# branch of the workspace. Katana alone merges the branches back, one at a time, in task order, and ticks docs/tasks.md.
+
+TASK_BRANCH = "katana-task/"
+GIT_IDENT = ["-c", "user.name=Katana", "-c", "user.email=katana@localhost"]
+
+
+def parallel_width(run: dict, stage: dict) -> int:
+    """How many build tasks may run at once: 1 unless `build_parallel` is on (and the stage builds per task)."""
+    if not CONF.get("build_parallel") or not per_task_build(run, stage):
+        return 1
+    return max(1, int(CONF.get("max_parallel") or 1))
+
+
+def effective_deps(tasks: list) -> dict:
+    """{task id: set of earlier task ids it waits for}. No `depends` line = wait for every task before it."""
+    out, seen = {}, []
+    for t in tasks:
+        out[t["id"]] = set(seen) if t["deps"] is None else {d for d in t["deps"] if d in seen}
+        seen.append(t["id"])
+    return out
+
+
+def wgit(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *GIT_IDENT, *args], cwd=cwd, capture_output=True, text=True, check=check)
+
+
+def commit_all(cwd: Path, message: str) -> bool:
+    """Commits whatever is uncommitted in cwd. True when a commit was made."""
+    if not wgit(cwd, "status", "--porcelain").stdout.strip():
+        return False
+    wgit(cwd, "add", "-A")
+    wgit(cwd, "commit", "-q", "-m", message)
+    return True
+
+
+def drop_task_tree(workspace: Path, path: Path | None, tid: str) -> None:
+    if path is not None:
+        drop_snapshot(workspace, path)
+    with LOCK:
+        wgit(workspace, "branch", "-D", TASK_BRANCH + tid, check=False)
+
+
+def clean_task_trees(workspace: Path, run_dir: Path) -> None:
+    """After a crash: a half-done merge, and the worktrees and branches of tasks that were running. Their work is
+    redone from the workspace's current commit."""
+    wgit(workspace, "merge", "--abort", check=False)
+    root = run_dir / "worktrees"
+    for path in (sorted(root.glob("task-*")) if root.is_dir() else []):
+        drop_snapshot(workspace, path)
+    for br in wgit(workspace, "for-each-ref", "--format=%(refname:short)", f"refs/heads/{TASK_BRANCH}", check=False).stdout.split():
+        wgit(workspace, "branch", "-D", br, check=False)
+
+
+def task_tree(run_dir: Path, workspace: Path, tid: str) -> tuple:
+    """A worktree on a new branch for one task, started from the workspace's current commit. (path, base commit)."""
+    path = run_dir / "worktrees" / f"task-{tid}"
+    with LOCK:
+        base = wgit(workspace, "rev-parse", "HEAD").stdout.strip()
+        wgit(workspace, "worktree", "add", "-q", "-f", "-B", TASK_BRANCH + tid, str(path), base)
+    return path, base
+
+
+def finish_task_tree(path: Path, base: str, tid: str) -> int:
+    """Commits what the agent left, puts docs/tasks.md back (Katana ticks it, so branches never conflict on it) and
+    returns how many commits the branch is ahead of its base."""
+    wgit(path, "checkout", base, "--", "docs/tasks.md", check=False)
+    commit_all(path, f"Katana: remaining changes of {tid}")
+    return int(wgit(path, "rev-list", "--count", f"{base}..HEAD").stdout.strip() or 0)
+
+
+def merge_task(workspace: Path, tid: str, text: str) -> list:
+    """Merges the task's branch into the workspace branch. Returns [] on success, else the conflicting files (the
+    merge is undone, so the workspace is untouched)."""
+    p = wgit(workspace, "merge", "--no-ff", "-q", "-m", f"Merge {tid}: {text[:60]}", TASK_BRANCH + tid, check=False)
+    if p.returncode == 0:
+        return []
+    files = wgit(workspace, "diff", "--name-only", "--diff-filter=U", check=False).stdout.split()
+    wgit(workspace, "merge", "--abort", check=False)
+    wgit(workspace, "reset", "-q", "--hard", "HEAD", check=False)
+    return files or ["(unknown file)"]
+
+
+def tick_task(workspace: Path, tid: str) -> None:
+    path = workspace / "docs" / "tasks.md"
+    text = path.read_text()
+    new = re.sub(rf"^(\s*[-*]\s+\[)[ ](\]\s+{tid}\b)", r"\1x\2", text, count=1, flags=re.M)
+    if new != text:
+        path.write_text(new)
+        commit_all(workspace, f"Katana: tick {tid}")
+
+
+def parallel_note(task: dict, branch: str, others: list, redo: list | None = None) -> str:
+    note = (f"This call is task {task['id']} only, built in its own git worktree on the branch {branch}"
+            + (f", at the same time as {', '.join(others)}" if others else "") + ". Start with a fresh mind: read only the parts of "
+            "docs/tdd.md and the code that this task needs.\n"
+            f"Task: {task['id']}: {task['text']}\n" + "\n".join(task["detail"]) +
+            f"\nDo this task and nothing else: write the code and its tests, run its `verify` check, fix what fails and "
+            f"commit on this branch. Katana merges the branch and ticks the task: do NOT edit docs/tasks.md. Touch only the files "
+            "this task needs (other tasks are being built beside you), and do not rewrite shared files wholesale. If `verify` still "
+            "fails after two honest attempts, use the task's `fallback`, or say why you could not finish. Do not write docs/dev-notes.md yet.")
+    if redo:
+        note += (f"\nYour first attempt could not be merged: it conflicted with work already merged, in {', '.join(redo)}. This tree "
+                 "already contains that work. Redo the task on top of it, keeping what the merged work added.")
+    return note
+
+
+def task_failure(run: dict, stage: dict, tid: str, text: str, message: str) -> None:
+    now = datetime.now().isoformat()
+    log(f"{run['id']}: {tid}: {message}")
+    with LOCK:
+        run["history"].append({"stage": stage["id"], "agent": stage["agent"], "title": f"{stage['title']} · {tid}",
+                               "kind": "task", "visit": 0, "outcome": "error", "model": None, "effort": None,
+                               "tokens": {}, "tools": {}, "started": now, "finished": now, "seconds": 0,
+                               "error": f"{tid}: {message}: {text[:200]}"})
+        save(run)
+
+
+def run_parallel_build(claude: str, run: dict, stage: dict, alongside: list, call=None) -> tuple:
+    """The per-task Build stage with independent tasks at the same time (at most max_parallel). A task starts when the
+    tasks it depends on are merged. A finished task's branch is merged into the workspace; if it conflicts, that one
+    task gets a single redo on the merged tree. Returns (outcome, verdict) like run_station."""
+    from concurrent.futures import FIRST_COMPLETED, wait
+    call = call or run_station_call
+    run_dir = RUNS_DIR / run["id"]
+    workspace = run_dir / "workspace"
+    width = parallel_width(run, stage)
+    clean_task_trees(workspace, run_dir)
+    commit_all(workspace, "Katana: checkpoint before the parallel build")
+    tries, redone, running = collections.Counter(), set(), {}  # running: future -> (task, path, base)
+    failure = None
+
+    def work(task, path, redo=None):
+        others = [t["id"] for t, _, _ in running.values() if t["id"] != task["id"]]
+        return call(claude, run, stage, alongside, path, task_note=parallel_note(task, TASK_BRANCH + task["id"], others, redo),
+                    label=task["id"], final=False)[0]
+
+    def settle(task, path, base, outcome):
+        """A finished task call: merge it, redo it once on a conflict. Returns a failure outcome or None."""
+        tid = task["id"]
+        for attempt in (1, 2):
+            if outcome != "ok":
+                drop_task_tree(workspace, path, tid)
+                return outcome
+            if finish_task_tree(path, base, tid) == 0:
+                drop_task_tree(workspace, path, tid)
+                tries[tid] += 1
+                if tries[tid] >= MAX_TASK_TRIES:
+                    task_failure(run, stage, tid, task["text"], f"made no changes in {MAX_TASK_TRIES} calls")
+                    return "error"
+                return None  # it is not ticked, so the loop below starts it again
+            conflicts = merge_task(workspace, tid, task["text"])
+            if not conflicts:
+                tick_task(workspace, tid)
+                drop_task_tree(workspace, path, tid)
+                log(f"{run['id']}: {tid} merged into the workspace")
+                return None
+            drop_task_tree(workspace, path, tid)
+            if attempt == 2 or tid in redone:
+                task_failure(run, stage, tid, task["text"], f"still conflicts after the redo ({', '.join(conflicts)})")
+                return "error"
+            redone.add(tid)
+            log(f"{run['id']}: {tid} conflicts with merged work in {', '.join(conflicts)}; one focused redo on the merged tree")
+            path, base = task_tree(run_dir, workspace, tid)
+            outcome = work(task, path, redo=conflicts)
+        return "error"
+
+    pool = ThreadPoolExecutor(max_workers=width)
+    try:
+        while True:
+            tasks = build_tasks(workspace)
+            order = {t["id"]: i for i, t in enumerate(tasks)}
+            done = {t["id"] for t in tasks if t["done"]}
+            if failure is None:
+                deps = effective_deps(tasks)
+                busy = {t["id"] for t, _, _ in running.values()}
+                for t in tasks:
+                    if len(running) >= width:
+                        break
+                    if t["done"] or t["id"] in busy or not deps[t["id"]] <= done:
+                        continue
+                    path, base = task_tree(run_dir, workspace, t["id"])
+                    running[pool.submit(work, t, path)] = (t, path, base)
+                    busy.add(t["id"])
+            if not running:
+                break
+            finished, _ = wait(list(running), return_when=FIRST_COMPLETED)
+            for fut in sorted(finished, key=lambda f: order.get(running[f][0]["id"], 0)):
+                task, path, base = running.pop(fut)
+                try:
+                    outcome = fut.result()
+                except Exception as e:  # a crash in the call is a failed task, not a crashed stage
+                    log(f"{run['id']}: {task['id']} crashed: {type(e).__name__}: {e}")
+                    outcome = "error"
+                problem = settle(task, path, base, outcome)
+                failure = failure or problem
+    finally:
+        pool.shutdown(wait=True)
+    if failure:
+        return failure, None
+    left = [t["id"] for t in build_tasks(workspace) if not t["done"]]
+    if left:
+        task_failure(run, stage, left[0], "", "could not start: its dependencies never finished")
+        return "error", None
+    return wrap_up_call(claude, run, stage, alongside)
 
 
 def run_station_call(claude: str, run: dict, stage: dict, alongside: list, snapshot: Path | None = None,

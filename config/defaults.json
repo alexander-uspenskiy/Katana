@@ -8,6 +8,7 @@
   "stall_timeout_min": 30,
   "max_parallel": 2,
   "build_per_task": "auto",
+  "build_parallel": false,
   "worktrees": false,
   "auto_approve_safe": true,
   "git": {"mode": "auto", "repo": "", "publish": "pr"},

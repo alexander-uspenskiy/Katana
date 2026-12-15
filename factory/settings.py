@@ -543,6 +543,7 @@ def _validate(new: dict) -> tuple:
     clean["build_per_task"] = new.get("build_per_task", "auto")
     if clean["build_per_task"] not in ("auto", "on", "off"):
         errors.append("Build one task at a time must be auto, on or off.")
+    clean["build_parallel"] = bool(new.get("build_parallel", False))
     clean["worktrees"] = bool(new.get("worktrees"))
     clean["auto_approve_safe"] = bool(new.get("auto_approve_safe", True))
     gi = new.get("git") or {}
