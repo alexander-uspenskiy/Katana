@@ -16,6 +16,9 @@
     "coverage_command": "",
     "when_unavailable": "warn",
     "security_source": "auto",
+    "require_tests": true,
+    "preflight": true,
+    "agents_run_tests": true,
     "timeout_min": 10
   },
   "setup_completed": "",

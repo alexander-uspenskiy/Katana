@@ -133,23 +133,40 @@ tokens. Each condition has a metric, an operator, a threshold and a severity (`b
 
 | Metric | Measured from |
 |---|---|
-| `test_pass_rate` | Runs the test command and parses the JUnit XML it writes |
-| `coverage` | coverage.py JSON (or an istanbul summary or lcov) from the coverage command |
+| `test_pass_rate` | Runs the test command and reads the result in any language's form: JUnit XML, the runner's summary line, or its exit code |
+| `coverage` | A coverage report the test run wrote (coverage.py JSON, istanbul, lcov, Cobertura, JaCoCo, Go profile) or the total the runner printed |
 | `security_findings` | Findings at or above a severity: bandit, semgrep or pip-audit when installed, otherwise the Security Engineer's findings table |
 | `acceptance_pass` | The share of acceptance criteria the Tester's report marks PASS |
 | `review_must_fix` | The Code Reviewer's `MUST_FIX: n` line (or the numbered must-fix items) |
+| `review_should_fix` | The Code Reviewer's `SHOULD_FIX: n` line (or the numbered should-fix items) |
 | `run_tokens` | Tokens the run has spent so far |
 
 - The default quality gate blocks unless the test pass rate is 100%, coverage is at least 80%, there are no
   high or critical security findings, and the review has no must-fix items.
-- **Test and coverage commands** come from Settings. Empty means detect: Python projects use
-  `pytest --junitxml` when pytest is installed, else Katana's stdlib runner
-  [factory/tools/unittest_junit.py](factory/tools/unittest_junit.py), and run under coverage.py when it is
-  installed. Node projects use `node --test` with the JUnit and lcov reporters. Commands get `{junit}` and
-  `{coverage}` placeholders for the files to write.
-- A metric that can't be measured, such as coverage without coverage.py, is **unavailable**. The
-  **When a gate tool is missing** setting decides whether that warns (default), blocks or is ignored. A
-  report that predates the latest build counts as a failure, so a gate never passes on stale results.
+- **Test and coverage commands** come from Settings. Empty means detect the stack: Python (`pytest --junitxml`, else
+  Katana's stdlib runner [factory/tools/unittest_junit.py](factory/tools/unittest_junit.py), under coverage.py when
+  installed), Node (`npm test`, or `node --test` with the JUnit and lcov reporters), Go (`go test -coverprofile`),
+  Rust (`cargo test`), Java (`mvn test`, `gradle test`), .NET (`dotnet test`), Ruby (rspec), PHP, Elixir, Swift, a
+  `scripts/test` script or a Makefile `test` target. Commands may use `{junit}` and `{coverage}` placeholders for files
+  to write, but need not: Katana also finds JUnit XML and coverage reports a runner writes on its own (surefire,
+  gradle, jest-junit, cobertura.xml, lcov.info ...), reads the summary line of the common runners, and falls back to the
+  exit code. A project with a `coverage` script (`npm run coverage`) or a Makefile `coverage` target gets it run.
+- A metric that can't be measured, such as coverage with no report, is **unavailable**. The
+  **When a gate tool is missing** setting decides whether that warns (default), blocks or is ignored; the gate
+  report and `SUMMARY.md` list every unmeasured condition ("Not measured") so a pass is never read as more than it
+  measured. The exception is the test pass rate: a gate that cannot tell whether the tests pass fails
+  (`gates.require_tests`, on by default). A report that predates the latest build counts as a failure, so a gate
+  never passes on stale results.
+- **Preflight** (`gates.preflight`, on by default): after a build stage Katana runs the test command once. If it cannot
+  run (no command, tool not installed, no tests, failed before reporting) the Developer gets up to two short focused
+  calls to fix that before the Test, Security and Review stages start; the Tester is then told the suite already
+  ran and writes tests only for criteria that have none. Failing tests are not a preflight problem.
+- **Agents run tests** (`gates.agents_run_tests`, on by default, needs `auto_approve_safe`): every agent may run the
+  project's test command and the common runners (`npm test`, `pytest`, `go test`, `cargo test`, `mvn test`,
+  `dotnet test`, `make test` ...), so a reviewer or auditor can check a claim instead of tracing it by hand.
+- When a gate fails, the review's should-fix items are added to `docs/gate-report.md` as "Also fix", so the rework
+  call settles them instead of the next review raising them again. A `review_should_fix` condition can also make
+  them block.
 - On failure, the gate writes `docs/gate-report.md`, every finding merged (failing tests, least-covered
   files, security findings, must-fix items), and sends the work to its `on fail` stage (default: the nearest
   earlier build stage). That stage is told to fix every finding in the report.

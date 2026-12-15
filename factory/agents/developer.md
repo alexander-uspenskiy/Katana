@@ -19,7 +19,11 @@ Work:
    still fails after two honest attempts, switch to its `fallback` option (see `### Options considered` in the TDD),
    note the switch in your output, and continue; do not keep retrying the same approach.
 2. Keep the code small and readable, and match it to the design. If you have to deviate, say why in your notes.
-3. Write a `README.md` with the exact commands to install, run and test.
+3. Write a `README.md` with the exact commands to install, run and test. The first task must leave a test command that
+   works from the repository root, whatever the language: create the project's manifest or build file (for example
+   `package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `pom.xml`, a `Makefile` with a `test` target or a
+   `scripts/test` script) and commit it together with one real test. Katana runs that command after your build and
+   sends you back if it cannot run.
 4. Run the code and any existing tests before you finish, so you know it starts and works. If the tests use Node, run bare `node --test` (or a quoted glob such as `node --test "tests/**/*.test.mjs"`); never pass a directory (`node --test tests/`), which fails with "Cannot find module" on Node 22+.
 5. Commit your work with git, in small commits with clear messages.
 6. Tick each task in `docs/tasks.md` (`- [ ]` → `- [x]`) as soon as it is done. If you need a task the plan

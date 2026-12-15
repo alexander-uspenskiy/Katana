@@ -133,12 +133,34 @@ def heartbeat(**fields) -> None:
     tmp.replace(path)
 
 
+# Test runners of the common stacks. Agents may run these (and the project's own test command) so that a reviewer or
+# auditor can check a claim by running the suite instead of tracing it by hand; `gates.agents_run_tests` switches it off.
+TEST_RUNNERS = ["npm test*", "npm run test*", "npm run coverage*", "yarn test*", "pnpm test*", "bun test*", "deno test*",
+                "node --test*", "pytest*", "python -m pytest*", "python3 -m pytest*", "python3 -m unittest*",
+                "python -m unittest*", "go test*", "cargo test*", "mvn test*", "mvn -q test*", "mvn -B -q test*",
+                "gradle test*", "./gradlew test*", "dotnet test*", "bundle exec rspec*", "rspec*", "phpunit*",
+                "composer test*", "mix test*", "swift test*", "ctest*", "make test*", "make check*", "make coverage*",
+                "./scripts/test*", "./test.sh*"]
+
+
+def test_tools() -> list:
+    """Bash allowlist entries for running the project's tests: the common runners plus the configured test and
+    coverage commands (with their {junit} / {coverage} placeholders widened to a wildcard)."""
+    g = CONF.get("gates") or {}
+    if g.get("agents_run_tests", True) is False:
+        return []
+    own = [re.sub(r"\{(junit|coverage)\}", "*", c).strip() for c in (g.get("test_command"), g.get("coverage_command")) if c]
+    safe = lambda c: c.split()[0].split("/")[-1].lower() not in settings.UNSAFE_COMMANDS
+    return [f"Bash({c})" for c in own + TEST_RUNNERS if c and safe(c)]
+
+
 def allowed_tools(agent: dict) -> list:
     """The agent's tool allowlist plus, when `auto_approve_safe` is on, the read-only commands it would otherwise be
-    denied with no one to ask (which, ls, git status ...). Nothing that writes or runs code is added."""
+    denied with no one to ask (which, ls, git status ...) and the project's test runners (see TEST_RUNNERS). Nothing
+    else that writes or runs code is added."""
     tools = list(agent["tools"])
     if CONF.get("auto_approve_safe", True):
-        tools += [t for t in settings.SAFE_COMMANDS if t not in tools]
+        tools += [t for t in settings.SAFE_COMMANDS + test_tools() if t not in tools]
     return tools
 
 
@@ -822,6 +844,11 @@ def run_station_call(claude: str, run: dict, stage: dict, alongside: list, snaps
         task.append(f"Fix every finding in: {', '.join(feedback)}.")
     if task_note:
         task.append(task_note)
+    pre = (run.get("preflights") or [None])[-1]
+    if pre and stage.get("agent") == "tester" and pre["ok"] and pre.get("total"):
+        task.append(f"Katana already ran the suite after the build ({pre['detail']}). Run it once to confirm, map its tests to "
+                    "the acceptance criteria, and write a new test only for a criterion that has none: do not rewrite tests "
+                    "that already cover one.")
     if run.get("git"):
         task.append(f"The workspace is a clone of an existing repository, on the branch {run['git']['branch']}. Treat its code as "
                     "the codebase to extend: follow its structure and conventions, leave unrelated files alone, and keep its git history.")
@@ -961,7 +988,8 @@ def run_gate(run: dict, gate: dict) -> str:
         (workspace / gate["output"]).write_text(report)
         (run_dir / "reports" / f"{gate['id']}-run{visit}.md").write_text(report)
         entry.update(outcome="ok", verdict=result["verdict"], results=result["results"], tests=result["tests"],
-                     findings=len(result["findings"]), blocking=result["blocking"], warnings=result["warnings"])
+                     findings=len(result["findings"]), blocking=result["blocking"], warnings=result["warnings"],
+                     unmeasured=result.get("unmeasured") or [])
     entry.update(finished=datetime.now().isoformat(), seconds=round(time.time() - started))
     with LOCK:
         run["current"] = [c for c in run["current"] if c is not cur]
@@ -977,6 +1005,45 @@ def run_gate(run: dict, gate: dict) -> str:
         log(f"{run['id']}: {gate['title']} failed to measure: {entry['error']}")
     report_progress(run)
     return entry["outcome"]
+
+
+PREFLIGHT_FIXES = 2  # focused Developer calls spent making the tests runnable before the checking stages start
+
+
+def preflight_fix(claude: str, run: dict, agents: list) -> str | None:
+    """After a build: can the tests run at all? If not, the Developer gets a short focused call to fix that before the
+    Test, Security and Review stages spend their time on it. Returns None, or the problem of a failed call."""
+    g = CONF.get("gates") or {}
+    builds = [s for s in agents if is_build(s)]
+    if not builds or g.get("preflight", True) is False:
+        return None
+    build = builds[0]
+    run_dir = RUNS_DIR / run["id"]
+    workspace = run_dir / "workspace"
+    for attempt in range(PREFLIGHT_FIXES + 1):
+        out_dir = run_dir / "gates" / f"preflight-{len(run.get('preflights', [])) + 1}"
+        res = gates.preflight(gate_context(run, workspace, out_dir))
+        run.setdefault("preflights", []).append({"at": datetime.now().isoformat(), "ok": res["ok"], "detail": res["detail"],
+                                                  "total": res["total"], "command": res["command"]})
+        save(run)
+        log(f"{run['id']}: preflight after {build['title']}: " + ("tests run: " if res["ok"] else "tests cannot run: ") + res["detail"])
+        if res["ok"] or attempt == PREFLIGHT_FIXES:
+            return None
+        findings = "\n".join(f"- {f}" for f in res["findings"][:6])
+        note = ("Katana ran the project's test command after your build and the tests cannot run, so the checking stages "
+                f"would be wasted. Fix only that: {res['detail']}\n{findings}\n"
+                "Make a test command work from the repository root, using the standard entry point of this project's "
+                "language (its manifest or build file, such as package.json, pyproject.toml, go.mod, Cargo.toml, pom.xml, "
+                "a Makefile `test` target or scripts/test), with at least one real test in it. Run it, commit, and put the "
+                "exact command in README.md. Change nothing else.")
+        outcome, _ = run_station_call(claude, run, build, [], None, task_note=note, label=f"fix tests {attempt + 1}", final=False)
+        if outcome != "ok":
+            error = next((h.get("error", "") for h in reversed(run["history"]) if h["stage"] == build["id"]), "")
+            if outcome == "budget":
+                return "budget"
+            handle_problem(run, "limit" if outcome == "limit" else "error", build["title"], error)
+            return "limit" if outcome == "limit" else "error"
+    return None
 
 
 def run_batch(claude: str, run: dict, batch: list) -> str | None:
@@ -1017,6 +1084,9 @@ def run_batch(claude: str, run: dict, batch: list) -> str | None:
             errors = "; ".join(next(h.get("error", "") for h in reversed(run["history"]) if h["stage"] == s["id"])
                                for s in bad)
             handle_problem(run, problem, ", ".join(s["title"] for s in bad), errors)
+            return problem
+        problem = preflight_fix(claude, run, agents)
+        if problem:
             return problem
     for g in [s for s in batch if settings.is_gate(s)]:
         if run_gate(run, g) != "ok":
@@ -1085,6 +1155,14 @@ def write_summary(run: dict) -> None:
         for h in gate_runs:
             lines.append(f"- **{h['title']}** run {h['visit']}: {h['verdict']} · " + "; ".join(
                 f"{gates.condition_text(r)} → {gates.fmt_value(r)} {r['status']}" for r in h["results"]))
+    blind = [h for h in gate_runs if h.get("unmeasured")]
+    if blind:
+        lines += ["", "**Not measured:** " + "; ".join(f"{h['title']} run {h['visit']} could not measure "
+                                                        f"{', '.join(h['unmeasured'])}" for h in blind) +
+                  ". A pass there says nothing about those conditions."]
+    pre = run.get("preflights")
+    if pre:
+        lines += ["", f"Preflight after Build: {len(pre)} check(s); last: {'ok' if pre[-1]['ok'] else 'FAILED'} · {pre[-1]['detail']}"]
     if run.get("approvals"):
         lines += ["", "## Manual gateways", ""]
         lines += [f"- **{a['title']}** run {a.get('visit')}: {a['human']}" + (f" ({a['note']})" if a.get("note") else "")

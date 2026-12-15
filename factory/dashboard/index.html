@@ -1833,9 +1833,12 @@ function renderSettings() {
       <label class="field"><span>Gate time limit (minutes)</span><input type="number" min="1" max="120" data-g="timeout_min" value="${esc(s.gates.timeout_min)}"></label>
     </div>
     <div class="row-fields" style="margin-top:14px;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">
-      <label class="field"><span>Test command</span><input type="text" class="mono" data-g="test_command" value="${esc(s.gates.test_command)}" placeholder="auto: pytest, or unittest, or node --test" spellcheck="false" autocomplete="off"><small>Runs in the workspace. It must write JUnit XML to <span class="mono">{junit}</span>. Leave empty to detect.</small></label>
-      <label class="field"><span>Coverage command</span><input type="text" class="mono" data-g="coverage_command" value="${esc(s.gates.coverage_command)}" placeholder="auto: coverage.py when installed" spellcheck="false" autocomplete="off"><small>Runs after the tests. It must write coverage.py JSON, an istanbul summary or lcov to <span class="mono">{coverage}</span>.</small></label>
+      <label class="field"><span>Test command</span><input type="text" class="mono" data-g="test_command" value="${esc(s.gates.test_command)}" placeholder="auto: detected from the project (npm, pytest, go, cargo, mvn, dotnet, make ...)" spellcheck="false" autocomplete="off"><small>Runs in the workspace, any language. Katana reads JUnit XML (written to <span class="mono">{junit}</span> or found in the workspace), the runner’s summary line, or its exit code. Leave empty to detect.</small></label>
+      <label class="field"><span>Coverage command</span><input type="text" class="mono" data-g="coverage_command" value="${esc(s.gates.coverage_command)}" placeholder="auto: a coverage report the tests write, or the runner’s printed total" spellcheck="false" autocomplete="off"><small>Runs after the tests. Katana reads coverage.py JSON, istanbul, lcov, Cobertura, JaCoCo or a Go profile (written to <span class="mono">{coverage}</span> or found in the workspace), or a printed total.</small></label>
     </div>
+    <label class="check" style="margin-top:8px"><input type="checkbox" data-g="require_tests" ${s.gates.require_tests !== false ? "checked" : ""}> A gate fails when the test pass rate can’t be measured, whatever “when a gate tool is missing” says</label>
+    <label class="check" style="margin-top:8px"><input type="checkbox" data-g="preflight" ${s.gates.preflight !== false ? "checked" : ""}> After a build, check that the tests can run before the Test, Security and Review stages start (the Developer gets a short call to fix it)</label>
+    <label class="check" style="margin-top:8px"><input type="checkbox" data-g="agents_run_tests" ${s.gates.agents_run_tests !== false ? "checked" : ""}> Let agents run the project’s test command (npm test, pytest, go test, cargo test, mvn test, dotnet test, make test ...)</label>
     <label class="check" style="margin-top:8px"><input type="checkbox" data-k="auto_approve_safe" ${s.auto_approve_safe !== false ? "checked" : ""}> Approve read-only commands for every agent (which, ls, git status, version checks) instead of denying them</label>
     <label class="check" style="margin-top:8px"><input type="checkbox" data-k="worktrees" ${s.worktrees ? "checked" : ""}> Give each report-only stage in a parallel phase its own git worktree</label>
     <p class="sec-desc">Off by default: report-only stages just read the shared workspace while the phase’s one code-writing stage changes it. On, each of them reads a snapshot taken when the phase starts (committed code plus uncommitted changes), and Katana copies its report back.</p>
@@ -1971,7 +1974,7 @@ function onSettingsInput(e) {
     s.git = Object.assign({}, s.git, { [t.dataset.git]: t.value });
     if (t.dataset.git === "mode" || t.dataset.git === "publish") renderSettings();
   } else if (t.dataset.g) {
-    s.gates = Object.assign({}, s.gates, { [t.dataset.g]: t.type === "number" ? (t.value === "" ? "" : Number(t.value)) : t.value });
+    s.gates = Object.assign({}, s.gates, { [t.dataset.g]: t.type === "checkbox" ? t.checked : t.type === "number" ? (t.value === "" ? "" : Number(t.value)) : t.value });
   } else if (t.dataset.agent && t.dataset.f === "thinking") {
     const v = Object.assign({}, s.agents[t.dataset.agent]);
     if (t.value === "") delete v.thinking; else v.thinking = Number(t.value);

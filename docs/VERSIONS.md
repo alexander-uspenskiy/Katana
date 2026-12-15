@@ -3,6 +3,23 @@
 Newest first. Bump `VERSION` in [factory/version.py](../factory/version.py) with every committed change (patch for
 fixes, minor for features); the dashboard header shows it as `vX.Y.Z`.
 
+## 0.6.0
+- Quality gates are language independent: the test command is detected for Python, Node, Go, Rust, Java (maven, gradle),
+  .NET, Ruby, PHP, Elixir, Swift, `scripts/test` and Makefile projects; results are read from JUnit XML (written or
+  found in the workspace), the summary line of pytest, unittest, node (TAP and spec), jest, mocha, go, cargo, maven,
+  dotnet, rspec, phpunit, ctest and xctest, or the exit code. Coverage is read from coverage.py, istanbul, lcov,
+  Cobertura, JaCoCo, Go profiles or a printed total, and `npm run coverage` / `make coverage` are run when present.
+  A custom test command no longer needs to write JUnit XML.
+- Fail closed: a gate fails when the test pass rate cannot be measured (`gates.require_tests`); every unmeasured
+  condition is listed under "Not measured" in the gate report and `SUMMARY.md`.
+- Preflight after a build (`gates.preflight`): the test command must run before the Test, Security and Review stages
+  start, else the Developer gets a short focused fix call; the Tester is told the suite already ran.
+- Agents may run the project's test command and the common runners (`gates.agents_run_tests`), which stops the
+  permission denials that sent reviewers to hand-tracing code.
+- New metric `review_should_fix` (the Reviewer writes `SHOULD_FIX: n`); a failing gate carries the review's
+  should-fix items into `docs/gate-report.md` so the rework call fixes them too.
+- The Architect's T1 and the Developer's first task must leave a working test command (manifest plus one test).
+
 ## 0.5.1
 - The Telegram status message shows how long each stage took (build tasks added together, the running stage live as of the
   last update, sleep excluded) and the run's total working time.

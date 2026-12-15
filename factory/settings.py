@@ -57,7 +57,8 @@ SMALL_TASKS = {
                   "walking skeleton, then at most 3 more), each may span several files and up to about 400 lines; keep the "
                   "design short and skip the long options analysis.",
     "build": "Implement the tasks in docs/tasks.md as docs/tdd.md describes. Be economical: do what each task says, run its "
-             "check, commit, and do not refactor or re-read files you already know.",
+             "check, commit, and do not refactor or re-read files you already know. T1 must leave the project with a working "
+             "test command (its manifest or build file plus one real test).",
     "test": "Test every acceptance criterion in docs/tdd.md. Run the project's test command, add tests only for criteria not "
             "yet covered, and keep the report short.",
     "security-audit": "Audit the code for security issues and check every control promised in docs/tdd.md. Check the "
@@ -557,7 +558,10 @@ def _validate(new: dict) -> tuple:
     clean["gates"] = {"test_command": str(g.get("test_command") or "").strip()[:500],
                       "coverage_command": str(g.get("coverage_command") or "").strip()[:500],
                       "when_unavailable": g.get("when_unavailable") or "warn",
-                      "security_source": g.get("security_source") or "auto"}
+                      "security_source": g.get("security_source") or "auto",
+                      "require_tests": g.get("require_tests", True) is not False,
+                      "preflight": g.get("preflight", True) is not False,
+                      "agents_run_tests": g.get("agents_run_tests", True) is not False}
     if clean["gates"]["when_unavailable"] not in gates.UNAVAILABLE:
         errors.append("When a gate tool is missing: choose warn, block or ignore.")
     if clean["gates"]["security_source"] not in gates.SECURITY_SOURCES:

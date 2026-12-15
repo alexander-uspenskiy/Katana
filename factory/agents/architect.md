@@ -40,7 +40,8 @@ lines below it that do not start with `- [ ]`.
 - Each task changes one module or one behaviour (about 150 lines of code or less, one or two files) and can be built
   and checked in a few minutes.
 - Start with a walking skeleton (T1): the smallest thing that starts and passes one test, so the test command is
-  proven early. Then add one capability per task. Never plan a task like "implement the whole UI".
+  proven early. T1 includes the project's manifest or build file and a test command that runs from the repository
+  root (a manifest test script, a `Makefile` `test` target or `scripts/test`), in whatever language the design picks. Then add one capability per task. Never plan a task like "implement the whole UI".
 - Put the riskiest or most uncertain task right after the skeleton, as a spike, so a wrong option shows up early.
 - Under every task add two indented lines: `  - verify: <the exact command or check that proves it, and what it
   must show>` and, for a risky task, `  - fallback: <the other option from Options considered to switch to>`.

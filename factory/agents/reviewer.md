@@ -26,8 +26,10 @@ Do not edit code. Overwrite your output file with:
 
 Block only for real defects or missing requirements. Style preferences do not block.
 
-Just above the verdict, write one line with the number of must-fix items, for example `MUST_FIX: 2`.
-Katana's quality gate reads it.
+Just above the verdict, write one line with the number of must-fix items, for example `MUST_FIX: 2`, and
+the next line with the number of should-fix items, for example `SHOULD_FIX: 3`. Katana's quality gate reads both:
+it sends should-fix items back to the Developer along with the must-fix ones when the gate fails.
+You may run the project's test command (the README says which) to check a claim instead of tracing it by hand.
 
 End your output file with exactly one verdict line:
 - `VERDICT: APPROVE` if there are no must-fix items.
