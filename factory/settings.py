@@ -90,6 +90,36 @@ def small_plan(conf: dict) -> dict:
                        for n in sorted(names)}}
 
 
+QWEN_SERIAL = ("test", "security-audit", "review")  # the three checks that run together on a cloud plan
+QWEN_LOW_EFFORT = ("reviewer", "security")  # the review and audit agents: low effort on the local model
+
+
+def tune_qwen_plan(plan: dict) -> dict:
+    """Makes the Qwen4 (local) plan cheaper on one local model: the test, audit and review stages run one after the
+    other (they would only share one GPU), the reviewer and security agents use low effort, the quality gate blocks
+    on failing tests, low coverage and high security findings only (open review must-fix items warn), and it
+    sends work back to Build once (max_loops 1)."""
+    phases_ = []
+    for phase in plan.get("pipeline") or []:
+        ids = [st.get("id") for st in phase]
+        if len(phase) > 1 and all(i in QWEN_SERIAL for i in ids):
+            phases_ += [[st] for st in sorted(phase, key=lambda st: QWEN_SERIAL.index(st["id"]))]
+        else:
+            phases_.append(phase)
+    for phase in phases_:
+        for st in phase:
+            if st.get("kind") == "gate":
+                st["max_loops"] = 1
+                for c in st.get("conditions") or []:
+                    if c.get("metric") == "review_must_fix":
+                        c["severity"] = "warn"
+    plan["pipeline"] = phases_
+    for n in QWEN_LOW_EFFORT:
+        if isinstance(plan.get("agents", {}).get(n), dict):
+            plan["agents"][n]["effort"] = "low"
+    return plan
+
+
 def add_small_plan(conf: dict, activate: bool = False) -> None:
     """Adds (or refreshes) the Qwen Small Tasks plan in a settings dict; `activate` makes it the active plan."""
     ensure_plans(conf)
@@ -272,9 +302,9 @@ def ensure_plans(conf: dict) -> None:
         pipeline = copy.deepcopy(conf.get("pipeline") or [])
         anthropic = plan_agents(conf.get("agents"), "anthropic")
         plans = {"anthropic": {"title": "Anthropic", "provider": "anthropic", "pipeline": pipeline, "agents": anthropic},
-                 "qwen": {"title": "Qwen4 (local)", "provider": "atom", "pipeline": copy.deepcopy(pipeline),
-                          "agents": {n: {"model": QWEN_MODEL, "effort": "high", "thinking": QWEN_THINKING.get(n, 4096)}
-                                     for n in anthropic}},
+                 "qwen": tune_qwen_plan({"title": "Qwen4 (local)", "provider": "atom", "pipeline": copy.deepcopy(pipeline),
+                                         "agents": {n: {"model": QWEN_MODEL, "effort": "high",
+                                                        "thinking": QWEN_THINKING.get(n, 4096)} for n in anthropic}}),
                  SMALL_PLAN_ID: small_plan(conf)}
     for plan in plans.values():
         plan["provider"] = plan.get("provider") if plan.get("provider") in PLAN_PROVIDERS else "anthropic"
@@ -287,7 +317,21 @@ def ensure_plans(conf: dict) -> None:
                     a["thinking"] = QWEN_THINKING.get(n, 4096)
     conf["plans"] = plans
     if conf.get("active_plan") not in plans:
-        conf["active_plan"] = "anthropic" if "anthropic" in plans else next(iter(plans))
+        conf["active_plan"] = _default_plan(plans)
+
+
+def _default_plan(plans: dict) -> str:
+    """The plan a project starts on: the local one when the saved sign-in method is Atom (so a machine without a Claude
+    login doesn't abort every scan), else Anthropic."""
+    try:
+        import auth
+        if auth.saved_method() == "atom":
+            local = next((k for k, v in plans.items() if v.get("provider") == "atom" and k != SMALL_PLAN_ID), None)
+            if local:
+                return local
+    except Exception:
+        pass
+    return "anthropic" if "anthropic" in plans else next(iter(plans))
 
 
 def plan_provider(conf: dict) -> str:

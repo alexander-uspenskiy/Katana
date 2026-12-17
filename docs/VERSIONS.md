@@ -3,6 +3,21 @@
 Newest first. Bump `VERSION` in [factory/version.py](../factory/version.py) with every committed change (patch for
 fixes, minor for features); the dashboard header shows it as `vX.Y.Z`.
 
+## 0.8.1
+- The Qwen4 (local) plan runs on one local model more cheaply: test, security audit and code review run one after another
+  instead of together, the reviewer and security agents use low effort, and the quality gate blocks only on failing tests,
+  low coverage and high security findings (open review must-fix items warn) and sends work back to Build once.
+  New projects get this plan; existing ones keep their saved plan until changed (`settings.tune_qwen_plan`).
+
+## 0.8.0
+- The "create new project" form has a model provider and a plan picker (current project's by default); the new project starts on that
+  plan and gets the current project's plans. Removed the "Next scan" and "Updated just now" header pills; the dashboard
+  still refreshes in the background every 5 s (Pause stays).
+
+## 0.7.1
+- A project with no saved plan starts on the local Qwen plan when the sign-in method is Atom (before, it started on the
+  Anthropic plan and every scan aborted with "Not logged in", so the input folder was never read).
+
 ## 0.7.0
 - Parallel build tasks (`build_parallel`, default off): independent tasks of `docs/tasks.md`, marked by the Architect with
   an indented `- depends: T1, T2` line, are built at the same time (up to `max_parallel`), each in its own git worktree

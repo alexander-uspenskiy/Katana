@@ -657,13 +657,8 @@ footer { max-width: 1560px; margin: 0 auto; padding: 0 24px 32px; color: var(--m
         <span class="pill needs-proj" id="modePill"><span class="k">Mode</span>—</span>
         <button type="button" class="pill needs-proj" id="planPill" title="Switch, add, edit or delete plans"><span class="k">Plan</span>—</button>
         <span class="pill needs-proj" id="authPill"><span class="k">Auth</span>—</span>
-        <span class="pill needs-proj" id="nextPill"><span class="k">Next scan</span>—</span>
         <button class="btn needs-proj" id="submitBtn" title="Paste a requirement; it becomes a file in input/">+ Requirement</button>
         <button class="btn primary needs-proj" id="runBtn" title="Process what’s in input/ now">Run now</button>
-        <span class="pill needs-proj" title="Data refreshes every 5 seconds">
-          <svg class="refresh-ring" viewBox="0 0 16 16" aria-hidden="true"><circle class="bg" cx="8" cy="8" r="6"/><circle class="fg" id="ring" cx="8" cy="8" r="6" stroke-dasharray="37.7" stroke-dashoffset="37.7"/></svg>
-          <span id="updated">—</span>
-        </span>
         <button class="btn needs-proj" id="pauseBtn" aria-pressed="false" title="Pause auto-refresh">Pause</button>
         <button class="btn" id="themeBtn" title="Switch theme">Theme: auto</button>
       </div>
@@ -698,6 +693,10 @@ footer { max-width: 1560px; margin: 0 auto; padding: 0 24px 32px; color: var(--m
         <label class="field"><span>Project folder</span>
           <div class="pathrow"><input type="text" id="startPath" aria-label="Project folder" placeholder="Full path to the project folder" spellcheck="false" autocomplete="off"><button class="btn" id="browseBtn" style="height:32px">Browse…</button></div>
           <small>Full path. Browse opens the folder dialog on this computer.</small></label>
+        <div class="pathrow" style="gap:12px;margin-bottom:12px">
+          <label class="field" style="flex:1"><span>Model provider <small>(new project)</small></span><select id="startProvider" aria-label="Model provider for a new project"></select></label>
+          <label class="field" style="flex:1"><span>Plan <small>(new project)</small></span><select id="startPlan" aria-label="Plan for a new project"></select></label>
+        </div>
         <div class="actions">
           <button class="btn primary" id="openBtn">Open project</button>
           <button class="btn" id="createBtn">Create new project</button>
@@ -1141,27 +1140,7 @@ function renderTop(d) {
   const busy = d.busy || f.alive;
   $("runBtn").disabled = busy;
   $("runBtn").textContent = busy ? "Running…" : "Run now";
-  renderNext();
   $("foot").innerHTML = `Refreshes every 5 s · project folder <span class="mono">${esc(d.home)}</span> · dollar figures are the API-equivalent list price; runs are billed to ${(d.auth || {}).method === "api_key" ? "your Anthropic API account" : (d.auth || {}).method === "atom" ? "nobody (local Atom model)" : "your subscription"}.`;
-}
-function renderNext() {
-  const d = ui.data; if (!d || !d.project) return;
-  const f = d.factory || {}, svc = d.service || {}, t = d.trigger;
-  $("nextPill").title = TRIGGER_TEXT[t.type][1];
-  if (f.alive) { $("nextPill").innerHTML = `<span class="k">Scan</span>in progress · ${clock((Date.now() - new Date(f.tick_started)) / 1000)}`; return; }
-  if (t.type !== "folder-interval") {
-    const last = f.tick_finished || f.tick_started;
-    $("nextPill").innerHTML = `<span class="k">Trigger</span>${esc(triggerShort(t))}${t.type === "folder-watch" && svc.loaded && !svc.watched ? " · not watched yet" : ""}${last ? ` <span class="muted">· last scan ${ago(last)}</span>` : ""}`;
-    return;
-  }
-  if (!f.tick_started) { $("nextPill").innerHTML = `<span class="k">Next scan</span>no scan yet`; return; }
-  const next = new Date(f.tick_started).getTime() + t.interval_min * 60 * 1000;
-  const left = (next - Date.now()) / 1000;
-  const scheduled = svc.loaded || (Date.now() - new Date(f.updated)) / 1000 < t.interval_min * 60 + 120;
-  $("nextPill").innerHTML = scheduled
-    ? `<span class="k">Next scan</span><span class="num">${left > 0 ? "in " + clock(left) : "due now"}</span>`
-    : `<span class="k">Last scan</span>${ago(f.tick_finished || f.tick_started)}`;
-  $("nextPill").title = `Scans every ${t.interval_min} min · last scan started ${dateTime(f.tick_started)}`;
 }
 function renderBanners(d) {
   const out = [];
@@ -2101,6 +2080,7 @@ function renderStart(d) {
   if (reg.override) notes.push(`${icon("warn", 14)} <span><span class="mono">KATANA_HOME</span> is set, so this dashboard always shows <span class="mono">${esc(d.home)}</span>. Unset it to switch projects.</span>`);
   if (!d.project && d.home) notes.push(`${icon("warn", 14)} <span>The project folder <span class="mono">${esc(d.home)}</span> can’t be found. Open another project, or create it again.</span>`);
   $("startNote").innerHTML = notes.map((n) => `<div class="banner">${n}</div>`).join("");
+  fillPlanPick(reg, $("startProvider").options.length > 0);
   $("recentSub").textContent = reg.projects.length ? `${reg.projects.length} project${reg.projects.length === 1 ? "" : "s"} · most recent first` : "";
   $("recent").innerHTML = reg.projects.length ? `<ul class="plist">${reg.projects.map((p) => `<li class="${p.path === reg.active ? "cur" : ""}">
       <button class="prow" data-open="${esc(p.path)}" ${p.exists ? "" : "disabled"} aria-label="Open ${esc(p.name)}">
@@ -2110,6 +2090,17 @@ function renderStart(d) {
       </button>
       <button class="btn icon ghost" data-forget="${esc(p.path)}" title="Remove from the list (the folder stays)" aria-label="Remove ${esc(p.name)} from the list">${icon("x")}</button>
     </li>`).join("")}</ul>` : `<div class="empty">No projects yet. Open a folder or create a new project below.</div>`;
+}
+function fillPlanPick(reg, keep) {
+  const prov = $("startProvider"), plan = $("startPlan");
+  if (!prov || !reg.plans) return;
+  const cur = reg.current || {};
+  const want = keep ? { provider: prov.value, plan: plan.value } : cur;  // the current plan unless the user changed it
+  prov.innerHTML = Object.entries(reg.providers || {}).map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("");
+  if (want.provider) prov.value = want.provider;
+  const list = reg.plans.filter((x) => x.provider === prov.value);
+  plan.innerHTML = list.map((x) => `<option value="${esc(x.id)}">${esc(x.title)}</option>`).join("");
+  if (list.some((x) => x.id === want.plan)) plan.value = want.plan;
 }
 function renderMenu() {
   const reg = (ui.data && ui.data.projects) || { projects: [] };
@@ -2132,7 +2123,7 @@ function resetProjectUi() {
 async function projectAction(action, path) {
   $("startErr").innerHTML = "";
   if (action !== "forget" && dirty() && !confirm("You have unsaved settings in this project. Discard them and switch?")) return;
-  const out = await post("/api/projects", { action, path });
+  const out = await post("/api/projects", { action, path, plan: action === "create" ? $("startPlan").value : undefined });
   toggleMenu(false);
   if (!out.ok) {
     const errs = out.errors || ["Couldn’t open the project."];
@@ -2962,14 +2953,7 @@ setInterval(() => {
     const left = Number(el.dataset.limit) - (now - Number(el.dataset.timeoutLabel)) / 1000;
     el.textContent = left > 0 ? `Time limit: ${dur(left)} left of ${dur(Number(el.dataset.limit))}` : "Over the time limit";
   });
-  renderNext();
 }, 1000);
-(function ring() {
-  const p = ui.paused ? 0 : Math.min(1, (Date.now() - ui.lastFetch) / REFRESH_MS);
-  $("ring").style.strokeDashoffset = String(37.7 * (1 - p));
-  $("updated").textContent = ui.paused ? "Paused" : ui.lastOk ? "Updated " + ago(new Date(ui.lastOk).toISOString()) : "Loading…";
-  requestAnimationFrame(ring);
-})();
 
 /* ---------- routing + events ---------- */
 function route() {
@@ -3022,6 +3006,7 @@ document.addEventListener("click", async (e) => {
 });
 document.addEventListener("input", (e) => (e.target.closest("#view-setup") ? onWizardInput(e) : onSettingsInput(e)));
 document.addEventListener("change", (e) => {
+  if (e.target.id === "startProvider") { const reg = ui.data.projects; fillPlanPick(reg, true); const first = reg.plans.find((x) => x.provider === e.target.value); if (first) $("startPlan").value = first.id; return; }
   if (e.target.dataset.spend) { ui.spend[e.target.dataset.spend] = e.target.value; remember(); render(); return; }
   if (e.target.dataset.uspend) { ui.uspend[e.target.dataset.uspend] = e.target.value; remember(); render(); return; }
   if (e.target.dataset.usagePick) {

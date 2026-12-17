@@ -331,7 +331,9 @@ those models. Plans belong to the project (`plans` and `active_plan` in `katana.
 several and switch between them in Settings → Plans.
 
 - **Anthropic** runs on Claude (alias models such as Opus and Sonnet, with effort) by your subscription or API key.
-- **Qwen4 (local)** runs every agent on the local Qwen model through Atom, at high effort.
+- **Qwen4 (local)** runs every agent on the local Qwen model through Atom, at high effort, except the reviewer and security
+  agents (low). Test, security audit and code review run one after another, and the quality gate blocks only on failing
+  tests, low coverage and high security findings (open review must-fix items warn), with one rework loop.
 - **Qwen Small Tasks** (`qwen-small`) is the local plan for a small job: no separate TDD security round (the audit after
   the build covers it), at most 4 coarse build tasks, concise task text, medium effort and thinking budgets of 2-4k
   tokens. Use it when the requirement fits one small app; keep Qwen4 (local) for larger work.

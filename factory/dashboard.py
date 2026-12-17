@@ -334,8 +334,11 @@ def projects_view() -> dict:
         items.append(dict(home_status(path), name=conf.get("project") or path.name, opened=entry.get("opened"),
                           trigger=settings.trigger(conf) if conf else None,
                           busy=path.is_dir() and dispatch.busy(path)))
+    cur = settings.load(root) if root and root.is_dir() else settings.load()
+    plans = [{"id": k, "title": v.get("title") or k, "provider": v.get("provider")} for k, v in cur["plans"].items()]
     return {"active": str(root) if root else None, "override": bool(os.environ.get("KATANA_HOME")),
-            "projects": items}
+            "projects": items, "providers": settings.PLAN_PROVIDERS, "plans": plans,
+            "current": {"plan": cur["active_plan"], "provider": settings.plan_provider(cur)}}
 
 
 def use_plan_provider(root) -> None:
@@ -459,7 +462,17 @@ def project_action(body: dict) -> tuple:
         return 400, {"ok": False, "errors": [error]}
     if os.environ.get("KATANA_HOME"):
         return 409, {"ok": False, "errors": ["KATANA_HOME is set, so the dashboard can't switch projects."]}
+    plan = str(body.get("plan") or "").strip()
+    seed = None
+    if action == "create" and plan:  # the new project starts on the chosen plan, with the plans of the current project
+        root = settings.home()
+        cur = settings.load(root) if root and root.is_dir() else settings.load()
+        if plan not in cur["plans"]:
+            return 400, {"ok": False, "errors": ["Unknown plan."]}
+        seed = {"plans": cur["plans"], "active_plan": plan}
     folder = projects.open_project(path)
+    if seed and not settings.settings_path(folder).exists():
+        settings.save(seed, folder)
     return 200, {"ok": True, "path": str(folder), "projects": projects_view(), "note": sync_service()}
 
 
